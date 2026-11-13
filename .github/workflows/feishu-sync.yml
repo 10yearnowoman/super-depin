@@ -1,0 +1,146 @@
+name: Feishu hiring sync
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+    inputs:
+      reauthorize:
+        description: "Run the official Feishu user OAuth device flow before syncing"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feishu-hiring-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      LARK_CLI: ${{ runner.temp }}/lark-cli
+      LARKSUITE_CLI_DATA_DIR: ${{ runner.temp }}/lark-cli-data
+    steps:
+      # These actions receive access to OAuth/cache state. A moved major-version tag could execute code that exfiltrates it; ordinary version checks and a green workflow run cannot detect that, so use the reviewed upstream commit.
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Validate required repository secrets
+        shell: bash
+        env:
+          SOURCE_BASE_TOKEN: ${{ secrets.SOURCE_BASE_TOKEN }}
+          SOURCE_TABLE_ID: ${{ secrets.SOURCE_TABLE_ID }}
+          TARGET_BASE_TOKEN: ${{ secrets.TARGET_BASE_TOKEN }}
+          TARGET_TABLE_ID: ${{ secrets.TARGET_TABLE_ID }}
+          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$SOURCE_BASE_TOKEN" ]] || { echo "::error::Missing secret SOURCE_BASE_TOKEN"; exit 1; }
+          [[ -n "$SOURCE_TABLE_ID" ]] || { echo "::error::Missing secret SOURCE_TABLE_ID"; exit 1; }
+          [[ -n "$TARGET_BASE_TOKEN" ]] || { echo "::error::Missing secret TARGET_BASE_TOKEN"; exit 1; }
+          [[ -n "$TARGET_TABLE_ID" ]] || { echo "::error::Missing secret TARGET_TABLE_ID"; exit 1; }
+          [[ "$LARK_AUTH_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::LARK_AUTH_STATE_KEY must be 64 hexadecimal characters"; exit 1; }
+
+      - name: Install official lark-cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lark-cli-1.0.99-linux-amd64.tar.gz"
+          url="https://github.com/larksuite/cli/releases/download/v1.0.99/lark-cli-1.0.99-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location "$url" --output "$archive"
+          # A same-version release replacement could run code with Feishu OAuth access; the version string alone and ordinary functional tests do not detect a malicious repack.
+          printf '%s  %s\n' 'fd29f51030dde6919b6ca9173bc87852d3846f253d198022ea2d9ee63527b945' "$archive" | sha256sum --check --status
+          mkdir -p "$RUNNER_TEMP/lark-cli-extract"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/lark-cli-extract"
+          binary="$(find "$RUNNER_TEMP/lark-cli-extract" -type f -name lark-cli -print -quit)"
+          test -n "$binary"
+          install -m 0755 "$binary" "$LARK_CLI"
+          "$LARK_CLI" --version
+
+      - name: Restore encrypted OAuth state
+        id: auth_cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/depin-lark-auth.enc
+          key: depin-lark-auth-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            depin-lark-auth-v1-
+
+      - name: Restore or authorize Feishu user
+        id: auth
+        shell: bash
+        env:
+          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          REAUTHORIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.reauthorize || false }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$LARKSUITE_CLI_DATA_DIR"
+          state="$RUNNER_TEMP/depin-lark-auth.enc"
+          if [[ "$REAUTHORIZE" == "true" ]]; then
+            node depin-feishu-sync/auth-state.mjs login "$LARK_CLI"
+          elif [[ -f "$state" ]]; then
+            node depin-feishu-sync/auth-state.mjs open "$state" "$LARKSUITE_CLI_DATA_DIR"
+          else
+            echo "::error::No saved OAuth state. Manually run this workflow with reauthorize=true."
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Sync source Base into Depin
+        if: ${{ steps.auth.outputs.ready == 'true' }}
+        shell: bash
+        env:
+          SOURCE_BASE_TOKEN: ${{ secrets.SOURCE_BASE_TOKEN }}
+          SOURCE_TABLE_ID: ${{ secrets.SOURCE_TABLE_ID }}
+          TARGET_BASE_TOKEN: ${{ secrets.TARGET_BASE_TOKEN }}
+          TARGET_TABLE_ID: ${{ secrets.TARGET_TABLE_ID }}
+        run: |
+          set -u
+          for attempt in 1 2 3; do
+            echo "Sync attempt $attempt of 3"
+            if node depin-feishu-sync/sync.mjs; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep $((15 * attempt))
+            fi
+          done
+          exit 1
+
+      - name: Encrypt OAuth state for the next run
+        id: seal_auth
+        if: ${{ always() && steps.auth.outputs.ready == 'true' }}
+        shell: bash
+        env:
+          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY }}
+        run: |
+          set -euo pipefail
+          node depin-feishu-sync/auth-state.mjs seal "$LARKSUITE_CLI_DATA_DIR" "$RUNNER_TEMP/depin-lark-auth.enc"
+
+      - name: Save encrypted OAuth state
+        if: ${{ always() && steps.seal_auth.outcome == 'success' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/depin-lark-auth.enc
+          key: depin-lark-auth-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Preserve run summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: feishu-sync-log-${{ github.run_id }}
+          path: depin-feishu-sync/logs/sync.jsonl
+          if-no-files-found: ignore
+          retention-days: 7

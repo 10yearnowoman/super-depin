@@ -1,0 +1,6 @@
+.env
+logs/
+.sync.lock
+*.ndjson
+*.manifest.json
+tmp/

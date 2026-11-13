@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+process.umask(0o077);
+
+const MAGIC = Buffer.from('DEPIN-LARK-AUTH-STATE\\0v1\\0', 'utf8');
+const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
+
+function requireKey() {
+  const value = process.env.LARK_AUTH_STATE_KEY || '';
+  if (!/^[a-f0-9]{64}$/i.test(value)) {
+    throw new Error('LARK_AUTH_STATE_KEY must be a 64-character hexadecimal GitHub Actions Secret');
+  }
+  return Buffer.from(value, 'hex');
+}
+
+function run(command, args, operation, timeout = 60000) {
+  const result = spawnSync(command, args, {
+    stdio: 'ignore',
+    windowsHide: true,
+    timeout,
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(operation);
+  }
+}
+
+function makeTempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'depin-lark-state-'));
+}
+
+function seal(sourceDir, outputPath) {
+  const key = requireKey();
+  const source = path.resolve(sourceDir);
+  const output = path.resolve(outputPath);
+  if (!fs.existsSync(source) || !fs.statSync(source).isDirectory()) {
+    throw new Error('OAuth state directory is unavailable');
+  }
+  const temporary = makeTempDir();
+  const archive = path.join(temporary, 'state.tar.gz');
+  try {
+    run('tar', ['-czf', archive, '-C', source, '.'], 'Could not archive the lark-cli OAuth state');
+    const plaintext = fs.readFileSync(archive);
+    if (plaintext.length > MAX_ARCHIVE_BYTES) throw new Error('OAuth state archive exceeds the safe size limit');
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    fs.mkdirSync(path.dirname(output), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(output, Buffer.concat([MAGIC, iv, ciphertext, cipher.getAuthTag()]), { mode: 0o600 });
+    console.log('OAuth state encrypted for Actions cache');
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+function open(inputPath, destinationDir) {
+  const key = requireKey();
+  const input = fs.readFileSync(path.resolve(inputPath));
+  const minSize = MAGIC.length + 12 + 16;
+  if (input.length < minSize || !input.subarray(0, MAGIC.length).equals(MAGIC)) {
+    throw new Error('Encrypted OAuth state has an invalid format');
+  }
+  const destination = path.resolve(destinationDir);
+  fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
+  if (fs.readdirSync(destination).length !== 0) {
+    throw new Error('OAuth state restore destination is not empty');
+  }
+  const temporary = makeTempDir();
+  const archive = path.join(temporary, 'state.tar.gz');
+  try {
+    const ivStart = MAGIC.length;
+    const iv = input.subarray(ivStart, ivStart + 12);
+    const tag = input.subarray(input.length - 16);
+    const ciphertext = input.subarray(ivStart + 12, input.length - 16);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    let plaintext;
+    try {
+      plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    } catch {
+      throw new Error('Could not authenticate encrypted OAuth state');
+    }
+    if (plaintext.length > MAX_ARCHIVE_BYTES) throw new Error('OAuth state archive exceeds the safe size limit');
+    fs.writeFileSync(archive, plaintext, { mode: 0o600 });
+    run('tar', ['-xzf', archive, '-C', destination, '--no-same-owner', '--no-same-permissions'], 'Could not restore the lark-cli OAuth state');
+    console.log('OAuth state restored');
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+function login(cliPath) {
+  const initiated = spawnSync(cliPath, ['auth', 'login', '--no-wait', '--json'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30000,
+    maxBuffer: 1024 * 1024,
+  });
+  if (initiated.error || initiated.status !== 0) {
+    throw new Error('Could not initiate official Feishu user OAuth');
+  }
+  let response;
+  try { response = JSON.parse(initiated.stdout); } catch { throw new Error('Feishu OAuth initialization response was invalid'); }
+  const deviceCode = response.device_code;
+  const verificationUrl = response.verification_url || response.verification_url_complete || response.verification_uri_complete;
+  if (!deviceCode || !verificationUrl) throw new Error('Feishu OAuth response did not include a device verification URL');
+  console.log('Complete the official Feishu user authorization at this URL:');
+  console.log(verificationUrl);
+  const completed = spawnSync(cliPath, ['auth', 'login', '--device-code', deviceCode, '--json'], {
+    stdio: 'ignore',
+    windowsHide: true,
+    timeout: 12 * 60 * 1000,
+  });
+  if (completed.error || completed.status !== 0) {
+    throw new Error('Feishu device authorization did not complete; run the workflow again with reauthorize=true');
+  }
+  console.log('Feishu user OAuth authorized');
+}
+
+try {
+  const [mode, first, second] = process.argv.slice(2);
+  if (mode === 'seal' && first && second) seal(first, second);
+  else if (mode === 'open' && first && second) open(first, second);
+  else if (mode === 'login' && first) login(first);
+  else throw new Error('Usage: auth-state.mjs seal <data-dir> <file> | open <file> <data-dir> | login <lark-cli>');
+} catch (error) {
+  console.error(error.message || 'OAuth state operation failed');
+  process.exitCode = 1;
+}

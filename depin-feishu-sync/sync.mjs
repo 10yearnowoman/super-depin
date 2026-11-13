@@ -1,0 +1,734 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const LOG_PATH = path.join(ROOT, 'logs', 'sync.jsonl');
+const LOCK_PATH = path.join(ROOT, '.sync.lock');
+const LOCAL_TZ = 'Asia/Shanghai';
+
+function loadEnv(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  for (const rawLine of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq < 1) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (!(key in process.env)) process.env[key] = value;
+  }
+}
+
+function acquireLock() {
+  fs.mkdirSync(ROOT, { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(LOCK_PATH, 'wx', 0o600);
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      return () => {
+        try { fs.closeSync(fd); } catch {}
+        try { fs.unlinkSync(LOCK_PATH); } catch {}
+      };
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      let owner;
+      try { owner = JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8')); } catch {}
+      let alive = false;
+      if (Number.isInteger(owner?.pid) && owner.pid > 0) {
+        try { process.kill(owner.pid, 0); alive = true; } catch (killErr) { alive = killErr.code === 'EPERM'; }
+      }
+      if (alive) throw new Error('已有同步任务持有锁，当前运行已退出。');
+      try { fs.unlinkSync(LOCK_PATH); } catch (unlinkErr) { if (unlinkErr.code !== 'ENOENT') throw unlinkErr; }
+    }
+  }
+  throw new Error('无法取得同步锁。');
+}
+
+function safeError(err) {
+  if (err?.safeMessage) return err.safeMessage;
+  if (err?.code) return `本地操作失败 (${err.code})`;
+  return String(err?.message || '未知错误').slice(0, 240);
+}
+
+function cli(args, options = {}) {
+  const cliPath = process.env.LARK_CLI || 'lark-cli';
+  const isWindowsShim = process.platform === 'win32' && !/\.(exe|com)$/i.test(cliPath);
+  const result = spawnSync(cliPath, ['base', ...args, '--as', 'user'], {
+    cwd: options.cwd || ROOT,
+    encoding: 'utf8',
+    windowsHide: true,
+    shell: isWindowsShim,
+    timeout: options.timeout || 180000,
+    maxBuffer: 16 * 1024 * 1024,
+    env: process.env,
+  });
+  if (result.error) {
+    const error = new Error(`lark-cli 无法完成 ${options.operation || 'API'} 操作`);
+    error.safeMessage = error.message;
+    throw error;
+  }
+  if (result.status !== 0) {
+    const error = new Error(`lark-cli ${options.operation || 'API'} 返回失败 (exit ${result.status})`);
+    error.safeMessage = error.message;
+    throw error;
+  }
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    const error = new Error(`lark-cli ${options.operation || 'API'} 返回了无法解析的响应`);
+    error.safeMessage = error.message;
+    throw error;
+  }
+}
+
+function requireOk(response, operation) {
+  if (!response || response.ok !== true) {
+    const type = response?.error?.type || response?.code || 'api_error';
+    const error = new Error(`${operation} 失败 (${type})`);
+    error.safeMessage = error.message;
+    throw error;
+  }
+  return response.data;
+}
+
+function tableInfo(baseToken, tableId) {
+  const data = requireOk(cli(['+table-list', '--base-token', baseToken, '--format', 'json'], { operation: 'table-list' }), '读取数据表列表');
+  const table = data.tables?.find(item => item.id === tableId);
+  if (!table) throw new Error(`无法在授权文件中找到配置的数据表 ${tableId}`);
+  return { id: table.id, name: table.name, count: Number(table.records_count), rev: Number(table.rev) };
+}
+
+function fieldList(baseToken, tableId) {
+  const data = requireOk(cli(['+field-list', '--base-token', baseToken, '--table-id', tableId, '--format', 'json'], { operation: 'field-list' }), '读取字段结构');
+  return data.fields || [];
+}
+
+function fieldOptionNames(baseToken, tableId, fieldId) {
+  const names = [];
+  let offset = 0;
+  let total;
+  while (total === undefined || offset < total) {
+    const data = requireOk(cli([
+      '+field-search-options', '--base-token', baseToken, '--table-id', tableId,
+      '--field-id', fieldId, '--limit', '200', '--offset', String(offset), '--format', 'json',
+    ], { operation: '读取字段选项' }), '读取字段选项');
+    if (!Array.isArray(data.options) || !Number.isInteger(Number(data.total))) {
+      throw new Error(`字段“${fieldId}”的选项分页响应不完整`);
+    }
+    const pageTotal = Number(data.total);
+    if (total === undefined) total = pageTotal;
+    else if (pageTotal !== total) throw new Error(`字段“${fieldId}”选项读取期间总数变化`);
+    if (data.options.length === 0 && offset < total) throw new Error(`字段“${fieldId}”选项分页提前结束`);
+    for (const option of data.options) {
+      if (typeof option.name !== 'string') throw new Error(`字段“${fieldId}”包含无法识别的选项`);
+      names.push(option.name);
+    }
+    offset += data.options.length;
+  }
+  if (names.length !== total) throw new Error(`字段“${fieldId}”选项完整性校验失败`);
+  return new Set(names);
+}
+
+function readSelectOptionIndex(baseToken, tableId, fields) {
+  const index = new Map();
+  for (const field of fields) {
+    if (field.type === 'select') index.set(field.name, fieldOptionNames(baseToken, tableId, field.field_id || field.name));
+  }
+  return index;
+}
+
+function parseRowsFile(filePath) {
+  if (!fs.existsSync(filePath)) throw new Error('lark-cli 未生成记录页文件');
+  const content = fs.readFileSync(filePath, 'utf8');
+  if (!content.trim()) return [];
+  return content.split(/\r?\n/).filter(Boolean).map((line, index) => {
+    try { return JSON.parse(line); } catch { throw new Error(`记录页第 ${index + 1} 行无法解析`); }
+  });
+}
+
+function readAllRows(baseToken, table, pageSize, label) {
+  const rows = [];
+  let offset = 0;
+  let stableRev;
+  let pageNumber = 0;
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'depin-feishu-'));
+  try {
+    while (true) {
+      pageNumber += 1;
+      const outFile = 'records.ndjson';
+      const manifest = cli([
+        '+record-list', '--base-token', baseToken, '--table-id', table.id,
+        '--limit', String(pageSize), '--offset', String(offset),
+        '--format', 'ndjson', '--output', outFile, '--overwrite',
+      ], { cwd: scratch, operation: `${label} 分页读取` });
+      if (!manifest || manifest.table_id !== table.id || typeof manifest.has_more !== 'boolean') {
+        throw new Error(`${label}第 ${pageNumber} 页缺少完整分页元数据`);
+      }
+      if (!Number.isFinite(Number(manifest.rev))) throw new Error(`${label}第 ${pageNumber} 页缺少修订号`);
+      if (stableRev === undefined) stableRev = Number(manifest.rev);
+      if (Number(manifest.rev) !== stableRev) throw new Error(`${label}读取期间修订号变化，已停止以避免漏行`);
+      const pageRows = parseRowsFile(path.join(scratch, outFile));
+      if (pageRows.length !== Number(manifest.records_count)) throw new Error(`${label}第 ${pageNumber} 页记录数校验失败`);
+      rows.push(...pageRows);
+      console.log(`${label}：已读取第 ${pageNumber} 页，累计 ${rows.length}/${table.count}`);
+      if (!manifest.has_more) break;
+      const next = Number(manifest.next_offset);
+      if (!Number.isInteger(next) || next <= offset || next - offset !== pageRows.length) {
+        throw new Error(`${label}分页游标异常，已停止以避免漏行`);
+      }
+      offset = next;
+      if (pageNumber > Math.ceil(table.count / pageSize) + 1) throw new Error(`${label}分页超过预期页数`);
+    }
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  if (rows.length !== table.count) throw new Error(`${label}完整性校验失败：表清单 ${table.count} 行，分页读到 ${rows.length} 行`);
+  return { rows, rev: stableRev };
+}
+
+function requireSourceSnapshot(baseToken, tableId, before, rows, rev, label) {
+  const after = tableInfo(baseToken, tableId);
+  if (after.count !== before.count || after.rev !== before.rev || rev !== before.rev) {
+    throw new Error(`${label}在分页读取期间发生变化，已停止写入；下次运行会重新取完整快照`);
+  }
+  if (rows.length !== before.count) throw new Error(`${label}完整记录校验失败，已停止写入`);
+}
+
+function validateSchema(sourceFields, targetFields) {
+  const targetByName = new Map(targetFields.map(field => [field.name, field]));
+  const sourceByName = new Map(sourceFields.map(field => [field.name, field]));
+  if (sourceByName.size !== sourceFields.length) throw new Error('源表字段名称重复，无法安全映射');
+  const missing = [];
+  const incompatible = [];
+  const supportedTypes = new Set(['text', 'select', 'datetime', 'link']);
+  for (const source of sourceFields) {
+    if (!supportedTypes.has(source.type)) incompatible.push(`${source.name}(不支持的源字段类型 ${source.type})`);
+    const target = targetByName.get(source.name);
+    if (!target) { missing.push(source.name); continue; }
+    if (target.type !== source.type) incompatible.push(source.name);
+  }
+  for (const helper of ['源记录ID', '同步状态']) {
+    const field = targetByName.get(helper);
+    if (!field) missing.push(helper);
+    else if (field.type !== 'text') incompatible.push(`${helper}(需为文本)`);
+  }
+  const primary = targetFields.find(field => field.is_primary || field.primary);
+  const primaryName = primary?.name || '文本';
+  if (!targetByName.has(primaryName)) missing.push(primaryName);
+  else if (targetByName.get(primaryName).type !== 'text') incompatible.push(`${primaryName}(主字段需为文本)`);
+  if (missing.length || incompatible.length) {
+    const bits = [];
+    if (missing.length) bits.push(`缺字段 ${missing.join('、')}`);
+    if (incompatible.length) bits.push(`类型不一致 ${incompatible.join('、')}`);
+    throw new Error(`字段预检失败：${bits.join('；')}`);
+  }
+  return { primaryName, targetByName };
+}
+
+function canonicalDate(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') {
+    const ms = value > 100000000000 ? value : value * 1000;
+    const date = new Date(ms);
+    if (!Number.isNaN(date.getTime())) return localDateString(date);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const naive = trimmed.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?$/);
+    if (naive) return `${naive[1]} ${naive[2] || '00:00:00'}`.slice(0, 19);
+    const date = new Date(trimmed);
+    if (!Number.isNaN(date.getTime())) return localDateString(date);
+    return trimmed.replace('T', ' ').replace(/\+08:00$/, '').replace(/Z$/, '').slice(0, 19);
+  }
+  return JSON.stringify(value);
+}
+
+function localDateString(date) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: LOCAL_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = type => parts.find(part => part.type === type)?.value || '00';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`;
+}
+
+function writeDate(value) {
+  const normalized = canonicalDate(value);
+  return normalized ? normalized.slice(0, 16) : null;
+}
+
+function canonical(value, fieldType) {
+  if (value === undefined || value === null || value === '') return null;
+  if (fieldType === 'datetime') return canonicalDate(value);
+  if (fieldType === 'select') {
+    const labels = selectLabels(value).sort();
+    return labels.length ? labels : null;
+  }
+  if (Array.isArray(value)) return value;
+  return value;
+}
+
+function selectLabels(value) {
+  if (value === undefined || value === null || value === '') return [];
+  const values = Array.isArray(value) ? value : [value];
+  return values.map(item => {
+    if (typeof item === 'string' || typeof item === 'number') return String(item);
+    if (item && typeof item === 'object') {
+      for (const key of ['text', 'name', 'value', 'label']) {
+        if (typeof item[key] === 'string') return item[key];
+      }
+    }
+    throw new Error('源表选择字段的 API 值结构无法识别，已停止写入');
+  });
+}
+
+function sameCell(left, right, fieldType) {
+  return JSON.stringify(canonical(left, fieldType)) === JSON.stringify(canonical(right, fieldType));
+}
+
+function nonEmpty(value) {
+  return value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0);
+}
+
+function collectRefs(value, validIds, found = new Set()) {
+  if (typeof value === 'string') {
+    if (validIds.has(value)) found.add(value);
+    return found;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectRefs(item, validIds, found);
+    return found;
+  }
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) collectRefs(child, validIds, found);
+  }
+  return found;
+}
+
+function findUnresolvedRecordIds(value, validIds, unresolved = new Set()) {
+  if (typeof value === 'string') {
+    if (/^rec[A-Za-z0-9]+$/.test(value) && !validIds.has(value)) unresolved.add(value);
+    return unresolved;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) findUnresolvedRecordIds(item, validIds, unresolved);
+    return unresolved;
+  }
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) findUnresolvedRecordIds(child, validIds, unresolved);
+  }
+  return unresolved;
+}
+
+function buildSourceIndex(sourceRows) {
+  const byId = new Map();
+  for (const row of sourceRows) {
+    if (typeof row.record_id !== 'string' || !row.record_id) throw new Error('源表存在缺少 record_id 的记录');
+    if (byId.has(row.record_id)) throw new Error('源表 record_id 重复，已停止避免重复导入');
+    byId.set(row.record_id, row);
+  }
+  const ids = new Set(byId.keys());
+  const parents = new Map();
+  let linkedCells = 0;
+  for (const [id, row] of byId) {
+    const value = row['父记录'];
+    if (!nonEmpty(value)) { parents.set(id, []); continue; }
+    linkedCells += 1;
+    const refs = [...collectRefs(value, ids)];
+    if (refs.length === 0) throw new Error('源表“父记录”存在非空值，但 API 返回的关联结构未能识别；已停止以防关系丢失');
+    if (findUnresolvedRecordIds(value, ids).size) throw new Error('源表“父记录”指向当前快照之外的记录；已停止以防关系丢失');
+    parents.set(id, refs);
+  }
+  return { byId, parents, linkedCells };
+}
+
+function buildTargetIndex(targetRows) {
+  const bySourceId = new Map();
+  const byRecordId = new Map();
+  const targetRecordIds = new Set();
+  for (const row of targetRows) {
+    if (typeof row.record_id !== 'string' || !row.record_id) throw new Error('目标表存在缺少 record_id 的记录');
+    targetRecordIds.add(row.record_id);
+    byRecordId.set(row.record_id, row);
+    const sourceId = row['源记录ID'];
+    if (!nonEmpty(sourceId)) continue;
+    if (bySourceId.has(String(sourceId))) throw new Error('目标表发现重复的源记录 ID，已停止以防覆盖错误记录');
+    bySourceId.set(String(sourceId), row);
+  }
+  return { bySourceId, byRecordId, targetRecordIds };
+}
+
+function sourceFieldsForWrite(sourceRow, sourceFields, primaryName, sourceId) {
+  const fields = {};
+  for (const field of sourceFields) {
+    if (field.type === 'link' && field.name === '父记录') continue;
+    const value = sourceRow[field.name];
+    if (value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0)) continue;
+    if (field.type === 'datetime') fields[field.name] = writeDate(value);
+    else if (field.type === 'select') fields[field.name] = selectLabels(value);
+    else fields[field.name] = value;
+  }
+  fields[primaryName] = sourceId;
+  fields['源记录ID'] = sourceId;
+  fields['同步状态'] = '正常';
+  return fields;
+}
+
+function makeCreateList(sourceIndex, sourceFields, primaryName, targetIndex) {
+  const out = [];
+  for (const [sourceId, row] of sourceIndex.byId) {
+    if (!targetIndex.bySourceId.has(sourceId)) out.push({ sourceId, fields: sourceFieldsForWrite(row, sourceFields, primaryName, sourceId) });
+  }
+  return out;
+}
+
+function makeUpdateList(sourceIndex, sourceFields, primaryName, targetIndex) {
+  const updates = [];
+  let changedCells = 0;
+  for (const [sourceId, sourceRow] of sourceIndex.byId) {
+    const targetRow = targetIndex.bySourceId.get(sourceId);
+    if (!targetRow) continue;
+    const fields = {};
+    for (const field of sourceFields) {
+      if (field.type === 'link' && field.name === '父记录') continue;
+      const sourceValue = sourceRow[field.name];
+      const targetValue = targetRow[field.name];
+      if (!sameCell(sourceValue, targetValue, field.type)) {
+        if (field.type === 'datetime') fields[field.name] = writeDate(sourceValue);
+        else if (field.type === 'select') {
+          const labels = selectLabels(sourceValue);
+          fields[field.name] = labels.length ? labels : null;
+        }
+        else fields[field.name] = sourceValue ?? null;
+        changedCells += 1;
+      }
+    }
+    if (String(targetRow['源记录ID'] ?? '') !== sourceId) { fields['源记录ID'] = sourceId; changedCells += 1; }
+    if (String(targetRow[primaryName] ?? '') !== sourceId) { fields[primaryName] = sourceId; changedCells += 1; }
+    if (String(targetRow['同步状态'] ?? '') !== '正常') { fields['同步状态'] = '正常'; changedCells += 1; }
+    if (Object.keys(fields).length) updates.push({ recordId: targetRow.record_id, fields });
+  }
+  return { updates, changedCells };
+}
+
+function makePlan(sourceIndex, sourceFields, primaryName, targetIndex, targetCount, maxRows) {
+  const creates = makeCreateList(sourceIndex, sourceFields, primaryName, targetIndex);
+  const ordinaryUpdates = makeUpdateList(sourceIndex, sourceFields, primaryName, targetIndex);
+  const projectedCount = targetCount + creates.length;
+  if (projectedCount > maxRows) throw new Error(`容量预检失败：目标表当前 ${targetCount} 行，预计新增 ${creates.length} 行，超过已确认容量 ${maxRows} 行`);
+  return { creates, ordinaryUpdates };
+}
+
+function findMissingSelectValues(sourceIndex, sourceFields, targetOptionsByName) {
+  const missingBySourceId = new Map();
+  for (const field of sourceFields) {
+    if (field.type !== 'select') continue;
+    const allowed = targetOptionsByName.get(field.name) || new Set();
+    for (const [sourceId, row] of sourceIndex.byId) {
+      if (!nonEmpty(row[field.name])) continue;
+      for (const label of selectLabels(row[field.name])) {
+        if (allowed.has(label)) continue;
+        if (!missingBySourceId.has(sourceId)) missingBySourceId.set(sourceId, []);
+        if (!missingBySourceId.get(sourceId).some(item => item.fieldName === field.name && item.label === label)) {
+          missingBySourceId.get(sourceId).push({ fieldName: field.name, label });
+        }
+      }
+    }
+  }
+  return missingBySourceId;
+}
+
+function prioritizeOptionRows(items, getSourceId, missingBySourceId) {
+  return items.sort((left, right) => {
+    const leftScore = missingBySourceId.get(getSourceId(left))?.length || 0;
+    const rightScore = missingBySourceId.get(getSourceId(right))?.length || 0;
+    return rightScore - leftScore;
+  });
+}
+
+function addOptionSeedUpdates(plan, sourceIndex, targetIndex, missingBySourceId) {
+  const byRecordId = new Map(plan.ordinaryUpdates.updates.map(item => [item.recordId, item]));
+  for (const [sourceId, missing] of missingBySourceId) {
+    const target = targetIndex.bySourceId.get(sourceId);
+    if (!target) continue;
+    let update = byRecordId.get(target.record_id);
+    if (!update) {
+      update = { recordId: target.record_id, fields: {} };
+      byRecordId.set(target.record_id, update);
+    }
+    const sourceRow = sourceIndex.byId.get(sourceId);
+    for (const fieldName of new Set(missing.map(item => item.fieldName))) {
+      update.fields[fieldName] = selectLabels(sourceRow[fieldName]);
+    }
+  }
+  plan.ordinaryUpdates.updates = [...byRecordId.values()];
+}
+
+function verifyOptionValuesInBatch(baseToken, tableId, batch, sourceIdForItem, missingBySourceId, verifiedPairs) {
+  const expected = new Map();
+  for (const item of batch) {
+    const sourceId = sourceIdForItem(item);
+    for (const value of missingBySourceId.get(sourceId) || []) {
+      const key = `${value.fieldName}\u0000${value.label}`;
+      if (!verifiedPairs.has(key)) expected.set(key, value);
+    }
+  }
+  if (!expected.size) return;
+  const optionNames = new Map();
+  for (const value of expected.values()) {
+    if (!optionNames.has(value.fieldName)) optionNames.set(value.fieldName, fieldOptionNames(baseToken, tableId, value.fieldName));
+  }
+  for (const [key, value] of expected) {
+    const options = optionNames.get(value.fieldName);
+    if (!options.has(value.label)) throw new Error(`记录写入后，目标字段“${value.fieldName}”仍缺少新选项；已停止后续批次`);
+    verifiedPairs.add(key);
+  }
+  console.log(`字段选项回读：已确认 ${expected.size} 项`);
+}
+
+function verifyAllSelectOptions(baseToken, tableId, sourceIndex, sourceFields) {
+  const targetOptions = readSelectOptionIndex(baseToken, tableId, fieldList(baseToken, tableId));
+  for (const field of sourceFields) {
+    if (field.type !== 'select') continue;
+    const options = targetOptions.get(field.name) || new Set();
+    for (const row of sourceIndex.byId.values()) {
+      if (!nonEmpty(row[field.name])) continue;
+      for (const label of selectLabels(row[field.name])) {
+        if (!options.has(label)) throw new Error(`目标字段“${field.name}”缺少源数据选项；已停止待删除标记`);
+      }
+    }
+  }
+}
+
+function batchWrite(operation, baseToken, tableId, items, scratch, progressName, afterBatch, onProgress) {
+  let done = 0;
+  for (let start = 0; start < items.length; start += 200) {
+    const batch = items.slice(start, start + 200);
+    const file = path.join(scratch, `${operation}-${start}.json`);
+    let args;
+    if (operation === 'create') {
+      fs.writeFileSync(file, JSON.stringify({ create_records: batch.map(item => item.fields) }), { mode: 0o600 });
+      args = ['+record-batch-create', '--base-token', baseToken, '--table-id', tableId, '--json', `@${file}`, '--format', 'json'];
+    } else {
+      const updateRecords = Object.fromEntries(batch.map(item => [item.recordId, item.fields]));
+      fs.writeFileSync(file, JSON.stringify({ update_records: updateRecords }), { mode: 0o600 });
+      args = ['+record-batch-update', '--base-token', baseToken, '--table-id', tableId, '--json', `@${file}`, '--format', 'json'];
+    }
+    const response = cli(args, { cwd: scratch, operation: `${progressName} 批量写入` });
+    requireOk(response, `${progressName}批量写入`);
+    done += batch.length;
+    if (onProgress) onProgress(done);
+    if (afterBatch) afterBatch(batch);
+    console.log(`${progressName}：已处理 ${done}/${items.length}`);
+    try { fs.unlinkSync(file); } catch {}
+  }
+  return done;
+}
+
+function makeLinkUpdates(sourceIndex, sourceFields, targetIndex) {
+  if (!sourceFields.some(field => field.name === '父记录' && field.type === 'link')) return [];
+  const result = [];
+  for (const [sourceId, targetRow] of targetIndex.bySourceId) {
+    if (!sourceIndex.byId.has(sourceId)) continue;
+    const expectedIds = (sourceIndex.parents.get(sourceId) || []).map(parentId => {
+      const parent = targetIndex.bySourceId.get(parentId);
+      if (!parent) throw new Error('目标表缺少源表关联记录，已停止写入“父记录”关系');
+      return parent.record_id;
+    }).sort();
+    const rawActual = targetRow['父记录'];
+    let actualIds = [];
+    if (nonEmpty(rawActual)) {
+      actualIds = [...collectRefs(rawActual, targetIndex.targetRecordIds)].sort();
+      if (actualIds.length === 0) throw new Error('目标表“父记录”关联结构不可识别，已停止以防关系丢失');
+      if (findUnresolvedRecordIds(rawActual, targetIndex.targetRecordIds).size) throw new Error('目标表“父记录”指向当前快照之外的记录，已停止写入');
+    }
+    if (JSON.stringify(expectedIds) !== JSON.stringify(actualIds)) {
+      result.push({ recordId: targetRow.record_id, fields: { '父记录': expectedIds.length ? expectedIds.map(id => ({ id })) : null } });
+    }
+  }
+  return result;
+}
+
+function makeDeletedMarkers(sourceIndex, targetIndex) {
+  const updates = [];
+  for (const [sourceId, targetRow] of targetIndex.bySourceId) {
+    if (!sourceIndex.byId.has(sourceId) && String(targetRow['同步状态'] || '') !== '待确认删除') {
+      updates.push({ recordId: targetRow.record_id, fields: { '同步状态': '待确认删除' } });
+    }
+  }
+  return updates;
+}
+
+function verifySyncedContent(sourceIndex, sourceFields, primaryName, targetIndex, checkLinks) {
+  for (const [sourceId, sourceRow] of sourceIndex.byId) {
+    const targetRow = targetIndex.bySourceId.get(sourceId);
+    if (!targetRow) throw new Error('目标表复核缺少源记录；已停止后续同步步骤');
+    for (const field of sourceFields) {
+      if (field.type === 'link' && field.name === '父记录') {
+        if (!checkLinks) continue;
+        const expected = (sourceIndex.parents.get(sourceId) || []).map(parentId => {
+          const parent = targetIndex.bySourceId.get(parentId);
+          if (!parent) throw new Error('目标表复核缺少关联记录；已停止后续同步步骤');
+          return parent.record_id;
+        }).sort();
+        const raw = targetRow[field.name];
+        const actual = nonEmpty(raw) ? [...collectRefs(raw, targetIndex.targetRecordIds)].sort() : [];
+        if (nonEmpty(raw) && findUnresolvedRecordIds(raw, targetIndex.targetRecordIds).size) throw new Error('目标表关联字段指向快照之外的记录；已停止后续同步步骤');
+        if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error('目标表关联字段回读不一致；已停止后续同步步骤');
+        continue;
+      }
+      if (!sameCell(sourceRow[field.name], targetRow[field.name], field.type)) throw new Error('目标表源字段回读不一致；已停止后续同步步骤');
+    }
+    if (String(targetRow['源记录ID'] ?? '') !== sourceId || String(targetRow[primaryName] ?? '') !== sourceId || String(targetRow['同步状态'] ?? '') !== '正常') {
+      throw new Error('目标表同步标识回读不一致；已停止后续同步步骤');
+    }
+  }
+}
+
+function appendLog(entry) {
+  fs.mkdirSync(path.dirname(LOG_PATH), { recursive: true });
+  fs.appendFileSync(LOG_PATH, `${JSON.stringify(entry)}\n`, { encoding: 'utf8', mode: 0o600 });
+}
+
+function requiredEnv(name) {
+  const value = process.env[name]?.trim();
+  if (!value || value.startsWith('replace_with_')) throw new Error(`缺少配置 ${name}，请先填写本地 .env`);
+  return value;
+}
+
+async function main() {
+  loadEnv(path.join(ROOT, '.env'));
+  const unlock = acquireLock();
+  const startedAt = new Date().toISOString();
+  const run = {
+    started_at: startedAt,
+    source_count: null,
+    source_rev: null,
+    created: 0,
+    updated: 0,
+    link_updates: 0,
+    deletion_marked: 0,
+    status: 'running',
+  };
+  let scratch;
+  try {
+    const sourceBase = requiredEnv('SOURCE_BASE_TOKEN');
+    const sourceTableId = requiredEnv('SOURCE_TABLE_ID');
+    const targetBase = requiredEnv('TARGET_BASE_TOKEN');
+    const targetTableId = requiredEnv('TARGET_TABLE_ID');
+    const maxRows = Number(process.env.TARGET_MAX_ROWS || '20000');
+    const pageSize = Number(process.env.PAGE_SIZE || '2000');
+    if (!Number.isInteger(maxRows) || maxRows < 1) throw new Error('TARGET_MAX_ROWS 配置无效');
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 2000) throw new Error('PAGE_SIZE 配置必须为 1 至 2000 的整数');
+
+    const sourceTableBefore = tableInfo(sourceBase, sourceTableId);
+    let targetTableBefore = tableInfo(targetBase, targetTableId);
+    run.source_count = sourceTableBefore.count;
+    run.source_rev = sourceTableBefore.rev;
+    const sourceFields = fieldList(sourceBase, sourceTableId);
+    const targetFields = fieldList(targetBase, targetTableId);
+    const schema = validateSchema(sourceFields, targetFields);
+
+    const sourceRead = readAllRows(sourceBase, sourceTableBefore, pageSize, '源表');
+    requireSourceSnapshot(sourceBase, sourceTableId, sourceTableBefore, sourceRead.rows, sourceRead.rev, '源表');
+    const sourceIndex = buildSourceIndex(sourceRead.rows);
+    let targetRead = readAllRows(targetBase, targetTableBefore, pageSize, '目标表');
+    requireSourceSnapshot(targetBase, targetTableId, targetTableBefore, targetRead.rows, targetRead.rev, '目标表');
+    let targetIndex = buildTargetIndex(targetRead.rows);
+    let plan = makePlan(sourceIndex, sourceFields, schema.primaryName, targetIndex, targetTableBefore.count, maxRows);
+    const targetOptionIndex = readSelectOptionIndex(targetBase, targetTableId, targetFields);
+    const missingBySourceId = findMissingSelectValues(sourceIndex, sourceFields, targetOptionIndex);
+    addOptionSeedUpdates(plan, sourceIndex, targetIndex, missingBySourceId);
+    const sourceByTargetRecordId = new Map([...targetIndex.bySourceId].map(([sourceId, row]) => [row.record_id, sourceId]));
+    prioritizeOptionRows(plan.creates, item => item.sourceId, missingBySourceId);
+    prioritizeOptionRows(plan.ordinaryUpdates.updates, item => sourceByTargetRecordId.get(item.recordId), missingBySourceId);
+    const verifiedOptionPairs = new Set();
+    const updateOptionVerifier = batch => verifyOptionValuesInBatch(
+      targetBase, targetTableId, batch, item => sourceByTargetRecordId.get(item.recordId), missingBySourceId, verifiedOptionPairs,
+    );
+    const createOptionVerifier = batch => verifyOptionValuesInBatch(
+      targetBase, targetTableId, batch, item => item.sourceId, missingBySourceId, verifiedOptionPairs,
+    );
+    const missingOptionCount = new Set([...missingBySourceId.values()].flat().map(item => `${item.fieldName}\u0000${item.label}`)).size;
+
+    const { creates, ordinaryUpdates } = plan;
+    run.planned_create = creates.length;
+    run.planned_update = ordinaryUpdates.updates.length;
+    run.parent_link_cells = sourceIndex.linkedCells;
+    console.log(`预检通过：源表 ${sourceIndex.byId.size} 条，已映射 ${targetIndex.bySourceId.size} 条，待新增 ${creates.length} 条，待更新 ${ordinaryUpdates.updates.length} 条，新增选择项 ${missingOptionCount} 项，待处理关联 ${sourceIndex.linkedCells} 条。`);
+
+    const sourceBeforeWrite = tableInfo(sourceBase, sourceTableId);
+    if (sourceBeforeWrite.rev !== sourceTableBefore.rev || sourceBeforeWrite.count !== sourceTableBefore.count) {
+      throw new Error('源表在预检后发生变化，已停止记录写入；下次运行会重新取完整快照');
+    }
+    const targetBeforeWrite = tableInfo(targetBase, targetTableId);
+    if (targetBeforeWrite.rev !== targetTableBefore.rev || targetBeforeWrite.count !== targetTableBefore.count) {
+      throw new Error('目标表在预检后发生变化，已停止写入以避免覆盖其他用户的修改');
+    }
+
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'depin-feishu-write-'));
+    if (ordinaryUpdates.updates.length) {
+      batchWrite('update', targetBase, targetTableId, ordinaryUpdates.updates, scratch, '更新源记录', updateOptionVerifier, done => { run.updated = done; });
+    }
+    if (creates.length) {
+      batchWrite('create', targetBase, targetTableId, creates, scratch, '新增源记录', createOptionVerifier, done => { run.created = done; });
+    }
+
+    verifyAllSelectOptions(targetBase, targetTableId, sourceIndex, sourceFields);
+
+    const targetAfterWrite = tableInfo(targetBase, targetTableId);
+    const finalTargetRead = readAllRows(targetBase, targetAfterWrite, pageSize, '目标表复核');
+    requireSourceSnapshot(targetBase, targetTableId, targetAfterWrite, finalTargetRead.rows, finalTargetRead.rev, '目标表复核');
+    const finalTargetIndex = buildTargetIndex(finalTargetRead.rows);
+    for (const sourceId of sourceIndex.byId.keys()) {
+      if (!finalTargetIndex.bySourceId.has(sourceId)) throw new Error('新增后复核发现目标表缺少源记录；已保留数据，后续运行会补齐');
+    }
+    verifySyncedContent(sourceIndex, sourceFields, schema.primaryName, finalTargetIndex, false);
+
+    const linkUpdates = makeLinkUpdates(sourceIndex, sourceFields, finalTargetIndex);
+    if (linkUpdates.length) batchWrite('update', targetBase, targetTableId, linkUpdates, scratch, '同步父记录关联', undefined, done => { run.link_updates = done; });
+    let verifiedTargetIndex = finalTargetIndex;
+    if (linkUpdates.length) {
+      const targetAfterLinks = tableInfo(targetBase, targetTableId);
+      const verifiedRead = readAllRows(targetBase, targetAfterLinks, pageSize, '关联复核');
+      requireSourceSnapshot(targetBase, targetTableId, targetAfterLinks, verifiedRead.rows, verifiedRead.rev, '关联复核');
+      verifiedTargetIndex = buildTargetIndex(verifiedRead.rows);
+    }
+    verifySyncedContent(sourceIndex, sourceFields, schema.primaryName, verifiedTargetIndex, true);
+    const sourceBeforeDeleteMark = tableInfo(sourceBase, sourceTableId);
+    if (sourceBeforeDeleteMark.rev !== sourceTableBefore.rev || sourceBeforeDeleteMark.count !== sourceTableBefore.count) {
+      throw new Error('源表在同步期间发生变化，已跳过待删除标记；下次运行会重新取完整快照');
+    }
+    const deletionMarkers = makeDeletedMarkers(sourceIndex, verifiedTargetIndex);
+    if (deletionMarkers.length) batchWrite('update', targetBase, targetTableId, deletionMarkers, scratch, '标记待确认删除', undefined, done => { run.deletion_marked = done; });
+
+    run.status = 'success';
+    run.finished_at = new Date().toISOString();
+    run.source_count = sourceIndex.byId.size;
+    run.source_rev = sourceRead.rev;
+    run.target_count_after = targetAfterWrite.count;
+    run.changed_cells = ordinaryUpdates.changedCells;
+    run.error = null;
+    appendLog(run);
+    console.log(`同步成功：新增 ${run.created}，更新 ${run.updated}，关联更新 ${run.link_updates}，待确认删除 ${run.deletion_marked}。`);
+  } catch (err) {
+    run.status = 'error';
+    run.finished_at = new Date().toISOString();
+    run.error = safeError(err);
+    appendLog(run);
+    console.error(`同步停止：${run.error}`);
+    process.exitCode = 1;
+  } finally {
+    if (scratch) { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch {} }
+    unlock();
+  }
+}
+
+main();
