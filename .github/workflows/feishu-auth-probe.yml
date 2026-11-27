@@ -18,7 +18,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  secrets-check:
+    name: Validate Actions Secrets only (no OAuth or Feishu requests)
+    if: ${ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate presence and format without revealing values
+        shell: bash
+        env:
+          SOURCE_BASE_TOKEN: ${ secrets.SOURCE_BASE_TOKEN }}
+          SOURCE_TABLE_ID: ${ secrets.SOURCE_TABLE_ID }}
+          LARK_AUTH_STATE_KEY: ${ secrets.LARK_AUTH_STATE_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          if [[ "$SOURCE_BASE_TOKEN" =~ ^[A-Za-z0-9_-]{10,128}$ ]]; then
+            echo "SOURCE_BASE_TOKEN=present_format_valid"
+          else
+            echo "::error::SOURCE_BASE_TOKEN=missing_or_invalid_format"
+            exit 1
+          fi
+          if [[ "$SOURCE_TABLE_ID" =~ ^tbl[A-Za-z0-9]+$ ]]; then
+            echo "SOURCE_TABLE_ID=present_format_valid"
+          else
+            echo "::error::SOURCE_TABLE_ID=missing_or_invalid_format"
+            exit 1
+          fi
+          if [[ "$LARK_AUTH_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]]; then
+            echo "LARK_AUTH_STATE_KEY=present_format_valid"
+          else
+            echo "::error::LARK_AUTH_STATE_KEY=missing_or_invalid_format"
+            exit 1
+          fi
+
   runner-smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Start clean Ubuntu runner and verify official lark-cli
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -50,6 +85,7 @@ jobs:
           echo "ubuntu_runner_started=true"
 
   auth-probe-1:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Independent runner 1 - restore OAuth and read up to 10 rows
     needs: runner-smoke
     runs-on: ubuntu-latest
@@ -74,6 +110,7 @@ jobs:
           probe-index: "1"
 
   auth-probe-2:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Independent runner 2 - restore persisted OAuth and read up to 10 rows
     needs: auth-probe-1
     runs-on: ubuntu-latest
@@ -98,6 +135,7 @@ jobs:
           probe-index: "2"
 
   auth-probe-3:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Independent runner 3 - restore persisted OAuth and read up to 10 rows
     needs: auth-probe-2
     runs-on: ubuntu-latest
