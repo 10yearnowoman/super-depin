@@ -42,6 +42,7 @@ jobs:
           curl --fail --silent --show-error --location "$url" --output "$archive"
           printf '%s  %s\n' 'fd29f51030dde6919b6ca9173bc87852d3846f253d198022ea2d9ee63527b945' "$archive" | sha256sum --check --status
           mkdir -p "$RUNNER_TEMP/lark-cli-extract"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/lark-cli-extract"
           binary="$(find "$RUNNER_TEMP/lark-cli-extract" -type f -name lark-cli -print -quit)"
           test -n "$binary"
           install -m 0755 "$binary" "$RUNNER_TEMP/lark-cli"
@@ -67,9 +68,9 @@ jobs:
       - name: Restore user OAuth and read source without outputting row data
         uses: ./.github/actions/feishu-auth-probe
         with:
-          source-base-token: ${ secrets.SOURCE_BASE_TOKEN }}
-          source-table-id: ${ secrets.SOURCE_TABLE_ID }}
-          auth-state-key: ${ secrets.LARK_AUTH_STATE_KEY }}
+          source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
+          source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
+          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
           probe-index: "1"
 
   auth-probe-2:
@@ -91,9 +92,9 @@ jobs:
       - name: Restore user OAuth and read source without outputting row data
         uses: ./.github/actions/feishu-auth-probe
         with:
-          source-base-token: ${ secrets.SOURCE_BASE_TOKEN }}
-          source-table-id: ${ secrets.SOURCE_TABLE_ID }}
-          auth-state-key: ${ secrets.LARK_AUTH_STATE_KEY }}
+          source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
+          source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
+          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
           probe-index: "2"
 
   auth-probe-3:
@@ -110,12 +111,12 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          persist-credentials: false
+          node-version: 22
 
       - name: Restore user OAuth and read source without outputting row data
         uses: ./.github/actions/feishu-auth-probe
         with:
-          source-base-token: ${ secrets.SOURCE_BASE_TOKEN }}
-          source-table-id: ${ secrets.SOURCE_TABLE_ID }}
-          auth-state-key: ${ secrets.LARK_AUTH_STATE_KEY }}
+          source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
+          source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
+          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
           probe-index: "3"
