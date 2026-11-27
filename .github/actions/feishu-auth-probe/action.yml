@@ -13,6 +13,10 @@ inputs:
   probe-index:
     description: Unique sequential probe number
     required: true
+  auth-state-blob:
+    description: Base64-encoded encrypted lark-cli OAuth state bootstrap (Actions Secret only)
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -57,12 +61,24 @@ runs:
       shell: bash
       env:
         LARK_AUTH_STATE_KEY: ${{ inputs.auth-state-key }}
+        LARK_AUTH_STATE_BLOB: ${{ inputs.auth-state-blob }}
       run: |
+        set +x
         set -euo pipefail
+        umask 077
         state="$RUNNER_TEMP/depin-lark-auth.enc"
-        if [[ ! -f "$state" ]]; then
-          echo "::error::No encrypted lark-cli OAuth state is available in Actions cache. No login flow was started."
-          exit 1
+        if [[ ! -s "$state" ]]; then
+          if [[ -z "$LARK_AUTH_STATE_BLOB" ]]; then
+            echo "::error::No encrypted lark-cli OAuth state is available. Add LARK_AUTH_STATE_BLOB after local authorization."
+            exit 1
+          fi
+          if (( ${#LARK_AUTH_STATE_BLOB} > 49152 )); then
+            echo "::error::Encrypted OAuth bootstrap exceeds the GitHub Secret size limit."
+            exit 1
+          fi
+          printf '%s' "$LARK_AUTH_STATE_BLOB" | base64 --decode > "$state"
+          chmod 600 "$state"
+          echo "Encrypted OAuth bootstrap restored from Actions Secret"
         fi
         mkdir -p "$LARKSUITE_CLI_DATA_DIR"
         node depin-feishu-sync/auth-state.mjs open "$state" "$LARKSUITE_CLI_DATA_DIR"

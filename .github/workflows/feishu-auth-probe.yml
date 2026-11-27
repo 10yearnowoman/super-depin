@@ -107,6 +107,7 @@ jobs:
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
           auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          auth-state-blob: ${{ secrets.LARK_AUTH_STATE_BLOB }}
           probe-index: "1"
 
   auth-probe-2:
@@ -132,6 +133,7 @@ jobs:
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
           auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          auth-state-blob: ${{ secrets.LARK_AUTH_STATE_BLOB }}
           probe-index: "2"
 
   auth-probe-3:
@@ -157,4 +159,5 @@ jobs:
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
           auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          auth-state-blob: ${{ secrets.LARK_AUTH_STATE_BLOB }}
           probe-index: "3"

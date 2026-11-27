@@ -93,7 +93,36 @@ function open(inputPath, destinationDir) {
   }
 }
 
+function openVerificationPage(url) {
+  let parsed;
+  try { parsed = new URL(url); } catch { throw new Error('Feishu OAuth verification URL was invalid'); }
+  const allowedHosts = new Set(['accounts.feishu.cn', 'open.feishu.cn', 'accounts.larksuite.com', 'open.larksuite.com']);
+  if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
+    throw new Error('Feishu OAuth verification URL was not an approved official host');
+  }
+  const env = { ...process.env, DEPIN_FEISHU_VERIFICATION_URL: parsed.href };
+  let command;
+  let args;
+  if (process.env.WSL_DISTRO_NAME || process.platform === 'win32') {
+    command = 'powershell.exe';
+    args = ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:DEPIN_FEISHU_VERIFICATION_URL'];
+  } else if (process.platform === 'darwin') {
+    command = 'open';
+    args = [parsed.href];
+  } else {
+    command = 'xdg-open';
+    args = [parsed.href];
+  }
+  const opened = spawnSync(command, args, { stdio: 'ignore', windowsHide: true, timeout: 15000, env });
+  if (opened.error || opened.status !== 0) {
+    throw new Error('Could not open the official Feishu authorization page locally');
+  }
+}
+
 function login(cliPath) {
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    throw new Error('Device authorization is disabled on GitHub Actions; no authorization URL was printed');
+  }
   const initiated = spawnSync(cliPath, ['auth', 'login', '--no-wait', '--json'], {
     encoding: 'utf8',
     windowsHide: true,
@@ -108,17 +137,16 @@ function login(cliPath) {
   const deviceCode = response.device_code;
   const verificationUrl = response.verification_url || response.verification_url_complete || response.verification_uri_complete;
   if (!deviceCode || !verificationUrl) throw new Error('Feishu OAuth response did not include a device verification URL');
-  console.log('Complete the official Feishu user authorization at this URL:');
-  console.log(verificationUrl);
+  openVerificationPage(verificationUrl);
   const completed = spawnSync(cliPath, ['auth', 'login', '--device-code', deviceCode, '--json'], {
     stdio: 'ignore',
     windowsHide: true,
     timeout: 12 * 60 * 1000,
   });
   if (completed.error || completed.status !== 0) {
-    throw new Error('Feishu device authorization did not complete; run the workflow again with reauthorize=true');
+    throw new Error('Feishu device authorization did not complete');
   }
-  console.log('Feishu user OAuth authorized');
+  console.log('Feishu user OAuth authorized locally');
 }
 
 try {
