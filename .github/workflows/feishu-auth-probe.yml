@@ -20,16 +20,16 @@ concurrency:
 jobs:
   secrets-check:
     name: Validate Actions Secrets only (no OAuth or Feishu requests)
-    if: ${ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - name: Validate presence and format without revealing values
         shell: bash
         env:
-          SOURCE_BASE_TOKEN: ${ secrets.SOURCE_BASE_TOKEN }}
-          SOURCE_TABLE_ID: ${ secrets.SOURCE_TABLE_ID }}
-          LARK_AUTH_STATE_KEY: ${ secrets.LARK_AUTH_STATE_KEY }}
+          SOURCE_BASE_TOKEN: ${{ secrets.SOURCE_BASE_TOKEN }}
+          SOURCE_TABLE_ID: ${{ secrets.SOURCE_TABLE_ID }}
+          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY }}
         run: |
           set +x
           set -euo pipefail
