@@ -1,0 +1,92 @@
+name: Read-only Feishu source probe
+description: Restore official lark-cli user OAuth state and read at most ten source records without logging row data
+inputs:
+  source-base-token:
+    description: Source Base token
+    required: true
+  source-table-id:
+    description: Source table ID
+    required: true
+  auth-state-key:
+    description: 32-byte AES key encoded as 64 hexadecimal characters
+    required: true
+  probe-index:
+    description: Unique sequential probe number
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install pinned official lark-cli
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/lark-cli-1.0.99-linux-amd64.tar.gz"
+        curl --fail --silent --show-error --location "https://github.com/larksuite/cli/releases/download/v1.0.99/lark-cli-1.0.99-linux-amd64.tar.gz" --output "$archive"
+        printf '%s  %s\n' 'fd29f51030dde6919b6ca9173bc87852d3846f253d198022ea2d9ee63527b945' "$archive" | sha256sum --check --status
+        mkdir -p "$RUNNER_TEMP/lark-cli-extract"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/lark-cli-extract"
+        binary="$(find "$RUNNER_TEMP/lark-cli-extract" -type f -name lark-cli -print -quit)"
+        test -n "$binary"
+        install -m 0755 "$binary" "$RUNNER_TEMP/lark-cli"
+        printf 'LARK_CLI=%s\nLARKSUITE_CLI_DATA_DIR=%s\n' "$RUNNER_TEMP/lark-cli" "$RUNNER_TEMP/lark-cli-data" >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/lark-cli" --version
+
+    - name: Validate required source read secrets
+      shell: bash
+      env:
+        SOURCE_BASE_TOKEN: \${{ inputs.source-base-token }}
+        SOURCE_TABLE_ID: \${{ inputs.source-table-id }}
+        LARK_AUTH_STATE_KEY: \${{ inputs.auth-state-key }}
+      run: |
+        set -euo pipefail
+        [[ -n "$SOURCE_BASE_TOKEN" ]] || { echo "::error::Missing Actions Secret SOURCE_BASE_TOKEN"; exit 1; }
+        [[ -n "$SOURCE_TABLE_ID" ]] || { echo "::error::Missing Actions Secret SOURCE_TABLE_ID"; exit 1; }
+        [[ "$LARK_AUTH_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::Missing or invalid Actions Secret LARK_AUTH_STATE_KEY"; exit 1; }
+
+    - name: Restore encrypted lark-cli OAuth state
+      id: auth_cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: \${{ runner.temp }}/depin-lark-auth.enc
+        key: depin-lark-auth-v1-\${{ github.run_id }}-\${{ github.run_attempt }}-probe-\${{ inputs.probe-index }}
+        restore-keys: |
+          depin-lark-auth-v1-
+
+    - name: Open the restored OAuth state
+      id: auth
+      shell: bash
+      env:
+        LARK_AUTH_STATE_KEY: \${{ inputs.auth-state-key }}
+      run: |
+        set -euo pipefail
+        state="$RUNNER_TEMP/depin-lark-auth.enc"
+        if [[ ! -f "$state" ]]; then
+          echo "::error::No encrypted lark-cli OAuth state is available in Actions cache. No login flow was started."
+          exit 1
+        fi
+        mkdir -p "$LARKSUITE_CLI_DATA_DIR"
+        node depin-feishu-sync/auth-state.mjs open "$state" "$LARKSUITE_CLI_DATA_DIR"
+        echo "ready=true" >> "$GITHUB_OUTPUT"
+
+    - name: Read source metadata and up to ten records without printing record data
+      if: \${{ steps.auth.outputs.ready == 'true' }}
+      shell: bash
+      env:
+        SOURCE_BASE_TOKEN: \${{ inputs.source-base-token }}
+        SOURCE_TABLE_ID: \${{ inputs.source-table-id }}
+      run: node depin-feishu-sync/probe.mjs
+
+    - name: Encrypt refreshed OAuth state after the read attempt
+      id: seal_auth
+      if: \${{ always() && steps.auth.outputs.ready == 'true' }}
+      shell: bash
+      env:
+        LARK_AUTH_STATE_KEY: \${{ inputs.auth-state-key }}
+      run: node depin-feishu-sync/auth-state.mjs seal "$LARKSUITE_CLI_DATA_DIR" "$RUNNER_TEMP/depin-lark-auth.enc"
+
+    - name: Persist encrypted OAuth state for the following clean runner
+      if: \${{ always() && steps.seal_auth.outcome == 'success' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: \${{ runner.temp }}/depin-lark-auth.enc
+        key: depin-lark-auth-v1-\${{ github.run_id }}-\${{ github.run_attempt }}-probe-\${{ inputs.probe-index }}
