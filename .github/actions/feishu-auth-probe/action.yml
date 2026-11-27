@@ -31,6 +31,15 @@ runs:
         printf 'LARK_CLI=%s\nLARKSUITE_CLI_DATA_DIR=%s\n' "$RUNNER_TEMP/lark-cli" "$RUNNER_TEMP/lark-cli-data" >> "$GITHUB_ENV"
         "$RUNNER_TEMP/lark-cli" --version
 
+    - name: Restore encrypted lark-cli OAuth state
+      id: auth_cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: ${{ runner.temp }}/depin-lark-auth.enc
+        key: depin-lark-auth-v1-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
+        restore-keys: |
+          depin-lark-auth-v1-
+
     - name: Validate required source read secrets
       shell: bash
       env:
@@ -42,15 +51,6 @@ runs:
         [[ -n "$SOURCE_BASE_TOKEN" ]] || { echo "::error::Missing Actions Secret SOURCE_BASE_TOKEN"; exit 1; }
         [[ -n "$SOURCE_TABLE_ID" ]] || { echo "::error::Missing Actions Secret SOURCE_TABLE_ID"; exit 1; }
         [[ "$LARK_AUTH_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::Missing or invalid Actions Secret LARK_AUTH_STATE_KEY"; exit 1; }
-
-    - name: Restore encrypted lark-cli OAuth state
-      id: auth_cache
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      with:
-        path: ${{ runner.temp }}/depin-lark-auth.enc
-        key: depin-lark-auth-v1-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
-        restore-keys: |
-          depin-lark-auth-v1-
 
     - name: Open the restored OAuth state
       id: auth
