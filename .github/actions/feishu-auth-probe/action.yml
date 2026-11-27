@@ -34,9 +34,9 @@ runs:
     - name: Validate required source read secrets
       shell: bash
       env:
-        SOURCE_BASE_TOKEN: \${{ inputs.source-base-token }}
-        SOURCE_TABLE_ID: \${{ inputs.source-table-id }}
-        LARK_AUTH_STATE_KEY: \${{ inputs.auth-state-key }}
+        SOURCE_BASE_TOKEN: ${{ inputs.source-base-token }}
+        SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
+        LARK_AUTH_STATE_KEY: ${{ inputs.auth-state-key }}
       run: |
         set -euo pipefail
         [[ -n "$SOURCE_BASE_TOKEN" ]] || { echo "::error::Missing Actions Secret SOURCE_BASE_TOKEN"; exit 1; }
@@ -47,8 +47,8 @@ runs:
       id: auth_cache
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
-        path: \${{ runner.temp }}/depin-lark-auth.enc
-        key: depin-lark-auth-v1-\${{ github.run_id }}-\${{ github.run_attempt }}-probe-\${{ inputs.probe-index }}
+        path: ${{ runner.temp }}/depin-lark-auth.enc
+        key: depin-lark-auth-v1-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
         restore-keys: |
           depin-lark-auth-v1-
 
@@ -56,7 +56,7 @@ runs:
       id: auth
       shell: bash
       env:
-        LARK_AUTH_STATE_KEY: \${{ inputs.auth-state-key }}
+        LARK_AUTH_STATE_KEY: ${{ inputs.auth-state-key }}
       run: |
         set -euo pipefail
         state="$RUNNER_TEMP/depin-lark-auth.enc"
@@ -69,24 +69,24 @@ runs:
         echo "ready=true" >> "$GITHUB_OUTPUT"
 
     - name: Read source metadata and up to ten records without printing record data
-      if: \${{ steps.auth.outputs.ready == 'true' }}
+      if: ${{ steps.auth.outputs.ready == 'true' }}
       shell: bash
       env:
-        SOURCE_BASE_TOKEN: \${{ inputs.source-base-token }}
-        SOURCE_TABLE_ID: \${{ inputs.source-table-id }}
+        SOURCE_BASE_TOKEN: ${{ inputs.source-base-token }}
+        SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
       run: node depin-feishu-sync/probe.mjs
 
     - name: Encrypt refreshed OAuth state after the read attempt
       id: seal_auth
-      if: \${{ always() && steps.auth.outputs.ready == 'true' }}
+      if: ${{ always() && steps.auth.outputs.ready == 'true' }}
       shell: bash
       env:
-        LARK_AUTH_STATE_KEY: \${{ inputs.auth-state-key }}
+        LARK_AUTH_STATE_KEY: ${{ inputs.auth-state-key }}
       run: node depin-feishu-sync/auth-state.mjs seal "$LARKSUITE_CLI_DATA_DIR" "$RUNNER_TEMP/depin-lark-auth.enc"
 
     - name: Persist encrypted OAuth state for the following clean runner
-      if: \${{ always() && steps.seal_auth.outcome == 'success' }}
+      if: ${{ always() && steps.seal_auth.outcome == 'success' }}
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
-        path: \${{ runner.temp }}/depin-lark-auth.enc
-        key: depin-lark-auth-v1-\${{ github.run_id }}-\${{ github.run_attempt }}-probe-\${{ inputs.probe-index }}
+        path: ${{ runner.temp }}/depin-lark-auth.enc
+        key: depin-lark-auth-v1-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
