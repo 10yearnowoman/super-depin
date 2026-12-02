@@ -22,10 +22,14 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      LARK_CLI: ${{ runner.temp }}/lark-cli
-      LARKSUITE_CLI_DATA_DIR: ${{ runner.temp }}/lark-cli-data
     steps:
+      - name: Export lark-cli paths
+        env:
+          LARK_CLI: ${{ runner.temp }}/lark-cli
+          LARKSUITE_CLI_DATA_DIR: ${{ runner.temp }}/lark-cli-data
+        run: |
+          printf 'LARK_CLI=%s\nLARKSUITE_CLI_DATA_DIR=%s\n' "$LARK_CLI" "$LARKSUITE_CLI_DATA_DIR" >> "$GITHUB_ENV"
+
       # These actions receive access to OAuth/cache state. A moved major-version tag could execute code that exfiltrates it; ordinary version checks and a green workflow run cannot detect that, so use the reviewed upstream commit.
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
