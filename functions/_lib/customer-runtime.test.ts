@@ -1,0 +1,3 @@
+import {expect,it} from 'vitest'
+import {customerRoute} from './customer-runtime'
+it('does not expose customer data or mock login when production configuration is absent',async()=>{const runtime=await customerRoute(new Request('https://example.com/api/customer/runtime'),{});const status=await runtime.json();expect(status.local_demo_available).toBe(false);expect(status.persistence_configured).toBe(false);const profile=await customerRoute(new Request('https://example.com/api/customer/profile?customer_id=fictional'),{});expect(profile.status).toBe(503);expect(await profile.text()).not.toContain('content_cipher')})

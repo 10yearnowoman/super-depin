@@ -1,8 +1,10 @@
 # Cloudflare Pages 上线前最终清单
 
-## 当前结论
+## 当前结论（2026-11-11复核）
 
-代码层面可以进入 Cloudflare 部署准备阶段；本地最终检查通过后，本项目不需要再修改 UI 布局即可连接 GitHub Private Repository。当前仍未部署；远程 `main` 已通过普通推送更新并核验。
+本文件其余段落保留自早期部署准备记录，不能证明当前 Cloudflare 项目、绑定、Secrets 或生产部署状态。当前代码检出为 `codex/p1-299-assessment-agent`，本地 `HEAD` 与 GitHub `main` 都是 `a7ccd71b1d69f6e936a3682a53e7abb959a0b8de`；P1 尚有未提交工作区改动，GitHub 上没有同名远程分支。GitHub API 当前显示仓库可公开访问，旧记录中的“Private”不准确。
+
+本轮已在代码中加入 Pages D1 测评适配，但尚未推送代码、应用远程迁移或部署。Cloudflare 账号登录已完成；Workers & Pages 项目列表在控制台持续停留在加载状态，因此原 Pages 项目名、原网址、Production 最新部署与现有 D1/Secrets 仍未核实。不要根据旧清单把本分支或本文件里的 Production 配置当作已确认信息。
 
 Cloudflare Pages 使用根目录 `functions/` 的文件路径生成 Pages Functions 路由；本项目的 `functions/api/health.ts`、`functions/api/generate.ts` 与 `functions/api/preview.ts` 分别对应 `/api/health`、`/api/generate` 与 `/api/preview`。参考：[Pages Functions 入门](https://developers.cloudflare.com/pages/functions/get-started/) 和 [Functions 路由](https://developers.cloudflare.com/pages/functions/routing/)。
 
@@ -10,8 +12,8 @@ Cloudflare Pages 使用根目录 `functions/` 的文件路径生成 Pages Functi
 
 | 项目 | 配置 |
 |---|---|
-| GitHub 仓库 | `https://github.com/10yearnowoman/super-depin.git`（Private，`main` 已推送并核验） |
-| 生产分支 | `main` |
+| GitHub 仓库 | `https://github.com/10yearnowoman/super-depin.git`（当前公开；P1 工作区改动尚未推送） |
+| 生产分支 | 旧记录为 `main`；本轮未能在 Cloudflare 控制台核实 |
 | 根目录 | `/`（仓库根目录） |
 | 构建命令 | `npm run build` |
 | 输出目录 | `dist` |
@@ -28,6 +30,8 @@ React/Vite 的 Pages 默认组合也是 `npm run build` + `dist`，见 [Cloudfla
 - `ALLOWED_ORIGIN`：如需限制自定义域名，可配置为完整的站点 Origin；同源部署可不配。
 - `PREVIEW_ACCESS_CODE`：如需保护 Preview 环境则配置；配置后 `/api/generate` 需要预览会话 Cookie。
 - `PREVIEW_PROTECTION_DISABLED`：仅在明确需要关闭 Preview 保护时设为 `true`，生产环境不建议关闭。
+- `ASSESSMENT_ACCESS_CODE_SECRET`：新 Cloudflare 测评访问码专用 Secret。需在 Preview 与 Production 各自稳定配置；不要复用本地访问码密钥或把它放入 Vite 环境变量。
+- `CUSTOMER_DATA_KEYS`、`CUSTOMER_ACTIVE_KEY_ID`：现有员工身份数据加密配置；Pages D1 测评档案依赖服务端加密。沿用现有值，缺失时不得开放档案读取。
 
 不把任何 `.env`、`.env.local`、`.dev.vars` 内容复制到 Pages 构建变量；生产密钥使用 Cloudflare 的 Secret 配置入口。
 
@@ -58,7 +62,8 @@ React/Vite 的 Pages 默认组合也是 `npm run build` + `dist`，见 [Cloudfla
 |---|---|
 | 学生聊天回复 | 云端可用；配置 Secret 后调用 DeepSeek，未配置时显示明确 Demo 模式 |
 | 产品咨询 | 云端可用；价格、交付、边界和人工核验状态保留 |
-| 职业规划逐字稿 | 云端可用；保持零销售规则 |
+| 职业规划逐字稿 | 现有云端生成路由保留；本地 P1 可把解析后的测评上下文导入 `career_script` |
+| 299测评 Pages 代码 | 已适配静态 `/assessment`、D1 提交/计分/访问码及受员工会话保护的解析路由；远程 D1、Secrets 和 Preview 尚未验证 |
 | 推荐回复/内部判断分区 | 已保留，未做大幅 UI 改版 |
 | 简历匹配方案 | Python/Flask 仍只能本地运行；云端入口明确显示“云端暂未启用”，不静默失败 |
 | 简历匹配结果与人工核实入口 | 本地 Flask 页面保留；正式方案仍要求上传简历并粘贴人工匹配结果 |
@@ -75,7 +80,7 @@ React/Vite 的 Pages 默认组合也是 `npm run build` + `dist`，见 [Cloudfla
 - `/api/generate`：`functions/api/generate.ts` 存在，接受当前前端 POST 请求格式，并已通过 Demo 路由测试；缺少预览 Cookie 时返回 `401 + code_required`，前端会引导输入访问码后自动重试。
 - `/api/preview`：`functions/api/preview.ts` 存在，校验访问码并通过 `credentials: include` 建立预览会话 Cookie。
 - Functions 运行时扫描：未发现 `node:`、文件系统读取或 `process.env`。
-- 本地 Git：`main` 已跟踪 `origin/main`；远程已通过普通 `git push -u origin main` 更新，未使用 force。
+- 当前 Git 检查：本地功能分支与远程 `main` 指向相同旧提交；本地改动尚未提交/推送，不可用旧部署结论覆盖。
 
 ## 部署后必须人工测试
 
@@ -87,4 +92,4 @@ React/Vite 的 Pages 默认组合也是 `npm run build` + `dist`，见 [Cloudfla
 6. 验证职业规划逐字稿不出现产品、报价或促签内容。
 7. 验证产品咨询中需要人工确认的价格/交付明确显示人工核验。
 8. 点击“简历匹配方案”：云端应显示“云端暂未启用/等待人工核实”，本地启动 Flask 后仍能进入原有页面，并验证人工匹配结果缺失时不会生成正式方案。
-9. 使用 Cloudflare Preview 部署完成后，再由负责人决定是否发布 Production；本次任务不包含发布动作。
+9. 使用独立 Preview D1 和员工身份配置通过完整端到端测试后，才沿原 Pages 流程发布 Production；避免让 Preview 写入 Production D1。

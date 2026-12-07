@@ -1,3 +1,4 @@
+import { parseContext, salesResult, assertCareerDelivery, explainSales, explanationInstruction } from '../../shared/sales.mjs'
 import type { PagesFunction } from '../types'
 import { requirePreview, rateLimit } from '../_lib/access'
 import { generateAgent, modelFor, ProviderError } from '../_lib/agent-engine'
@@ -11,6 +12,7 @@ function cleanForm(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('请求格式不正确。')
   const form = value as Record<string, unknown>
   return {
+    salesContext: parseContext(form.salesContext),
     studentMessage: textField(form.studentMessage, 20_000, '学生原话'),
     previousChat: textField(form.previousChat, 30_000, '前文聊天'),
     background: textField(form.background, 20_000, '学生背景'),
@@ -48,8 +50,18 @@ export const onRequest: PagesFunction = async (context) => {
     const form = cleanForm(body.form)
     const snapshot = action === 'reanalyze' ? undefined : body.snapshot
     const knowledge = knowledgeFor(body.mode)
-    const generated = await generateAgent(body.mode, form, action, snapshot, context.env, knowledge.text)
-    console.info(JSON.stringify({ request_id: id, provider_status: generated.demoMode ? null : 200, provider_error_code: null, model: modelFor(context.env), duration_ms: Date.now() - started }))
+    let generated: {result:Record<string,unknown>;demoMode:boolean} = body.mode === 'career_script'
+      ? await generateAgent(body.mode, form, action, snapshot, context.env, knowledge.text)
+      : { result: salesResult(body.mode, form, [], action, snapshot as Parameters<typeof salesResult>[4]), demoMode: false }
+    if (body.mode !== 'career_script' && action === 'reanalyze' && context.env.DEEPSEEK_API_KEY?.trim()) {
+      const result = generated.result as ReturnType<typeof salesResult>
+      generated = {result: await explainSales(result, async brain => {
+        const explanation = await generateAgent(body.mode as 'student_reply' | 'product_consultation', {verified_sales_brain:brain,studentMessage:form.studentMessage}, 'reanalyze', undefined, context.env, explanationInstruction)
+        return String(explanation.result.recommended_reply)
+      }), demoMode:false}
+    }
+    if (body.mode === 'career_script') assertCareerDelivery(generated.result.recommended_reply)
+    console.info(JSON.stringify({ request_id: id, provider_status: generated.result.execution_mode === 'rules' || generated.demoMode ? null : 200, provider_error_code: null, model: modelFor(context.env), duration_ms: Date.now() - started }))
     return json(context.request, context.env, 200, { ...generated.result, demo_mode: generated.demoMode, request_id: id })
   } catch (error) {
     const providerError = error instanceof ProviderError ? error : null

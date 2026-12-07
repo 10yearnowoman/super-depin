@@ -1,0 +1,15 @@
+{$DOMAIN} {
+    encode zstd gzip
+    header {
+        -Server
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+    }
+    reverse_proxy app:8765 {
+        transport http {
+            dial_timeout 10s
+            response_header_timeout 50s
+        }
+    }
+}

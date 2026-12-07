@@ -16,6 +16,5 @@ export const onRequest: PagesFunction = async (context) => {
     deepseek_configured: Boolean(context.env.DEEPSEEK_API_KEY),
     model: modelFor(context.env),
     runtime_knowledge_files: knowledge.files.length,
-    resume_matcher: 'local-only-awaiting-manual-verification',
   })
 }

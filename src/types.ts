@@ -1,7 +1,9 @@
+import type { Brain, SalesContext } from '../shared/sales.mjs'
 export type TaskMode = 'student_reply' | 'product_consultation' | 'career_script'
 export type RefinementAction = 'regenerate' | 'warmer' | 'professional' | 'shorter' | 'reanalyze'
 
 export type FormState = {
+  salesContext: SalesContext
   studentMessage: string
   previousChat: string
   background: string
@@ -34,6 +36,9 @@ export type Analysis = {
 }
 
 export type Result = {
+  model_commentary?: string
+  sales_brain?: Brain
+  execution_mode?: string
   task_mode: TaskMode
   internal_analysis: Analysis
   recommended_reply: string

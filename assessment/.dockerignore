@@ -1,0 +1,12 @@
+**/.env
+**/.env.*
+!**/.env.example
+**/data/
+**/app_data/
+**/backups/
+**/*.db
+**/*.sqlite*
+**/__pycache__/
+**/*.py[cod]
+**/tests/
+**/*.zip

@@ -1,3 +1,23 @@
+# 得聘 Agent 1.2 本地客户侧栏开发
+
+本轮新增加密客户档案、会话上下文、受保护客户接口及 `/wecom/sidebar`。完整配置、存档依赖和虚构演示步骤见 [1.2审查与验收说明](docs/AGENT_1_2_REVIEW.md)。真实企微/一维/官方存档/生产D1尚未接通，普通浏览器只能使用明确标记的本地虚构演示。未提交、推送或部署。
+
+对客Writer已移除统一风控尾句；完整内部判断留在Brain。正式职业规划继续零销售。
+
+---
+
+# 得聘 Agent 1.1 本地开发分支
+
+学生回复和产品咨询已改为共享销售状态机、岗位条件函数和受规则约束的回复草稿。配置模型后，模型只补充内部解释，不决定匹配或报价权限；职业规划保持独立零销售。工作人员在事实面板录入已确认信息，未接客户长期档案。
+
+已读取本轮三份资料，2136条源记录在私有本地目录清洗为2147条检索记录（两个电影节拆分），另有8类行业JD参考。源资料全部标记具体项目及报价待核验，代码保留这些限制。私有岗位默认不加载；设置 JOBS_LOCAL_ENABLED=true 后仅本地Node服务可读取，云端没有岗位查询API。未创建D1资源、执行迁移或部署。
+
+运行、数据准备及Cloudflare上线依赖见 [本轮审查说明](docs/AGENT_1_1_REVIEW.md)。
+
+以下为原版本说明，涉及旧产品价格、语言回炉及本地/云端行为的表述以当前代码及上述说明为准。
+
+---
+
 # 求职老师工作台（Cloudflare Pages 适配版）
 
 这是一个 Vite + Cloudflare Pages Functions 工作台，提供学生聊天回复、产品咨询和职业规划逐字稿三种任务；“简历匹配方案”仍通过主工作台的独立入口连接到仅限本地的 `tools/resume-matcher/` Flask 模块。没有 API Key 时进入明确的 Mock 演示模式，不保存真实学生历史、不连接数据库或云端服务。
@@ -11,6 +31,12 @@
 
 如需本地真实模型：复制 `.env.example` 为 `.env.local`，只在服务端填写 `DEEPSEEK_API_KEY`、可选 `DEEPSEEK_BASE_URL` 与 `DEEPSEEK_MODEL`，然后重启 API。密钥不会进入前端构建产物或日志。Cloudflare Pages 上必须把 `DEEPSEEK_API_KEY` 配置为 Secret；可选配置 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL`，未配置模型时默认使用 `deepseek-v4-flash`。
 
+本地 P1「299职业规划交付」仍走原 FastAPI + SQLite Node 代理；内部 Key 只在本地服务端。Cloudflare Pages 构建另将同一份 `/assessment` 学生问卷作为静态资产，并由 Pages Function 在 `CRM_DB` D1 内保存新提交、计分和签发访问码。原本地 SQLite 历史数据不会上传，旧访问码仍由本地后端解析。Pages 版顾问解析使用现有企业微信员工会话和活动员工权限，在服务端直接查询 D1；不会调用本地 FastAPI，也不会使用Agent预览访问码。云端绑定、Secrets、原 Pages 项目与部署状态须按 [Cloudflare 测评接入说明](docs/CLOUDFLARE_ASSESSMENT.md)核对后再部署。
+
+如本机默认端口 5173/8787 被占用，可在启动终端设置 `PORT=8788`、`LOCAL_AGENT_WEB_PORT=5174` 后运行 `pnpm dev`；Vite 会将 `/api` 转发到相同的 Node 端口。两项只影响本地监听端口。
+
+从工作台顶部点击「299职业规划交付」，输入学生测评访问码并解析；需要生成逐字稿时，在学生档案下点击「采用此测评生成职业规划」。学生资料、摘要分数和顾问备注会填入现有 `career_script` 模式，104题原始答案仅在档案折叠区查看，不进入生成请求。无 DeepSeek Key 时会明确进入 Mock 演示模式。
+
 如需使用“简历匹配方案”，另行双击 `tools/resume-matcher/start.bat`（或在该目录运行 `python app.py`），再从本工作台点击“简历匹配方案”；其页面会在 `http://127.0.0.1:5000` 打开。该模块要求上传简历并粘贴渠道老师人工匹配结果，社招候选人不会生成 Word。
 
 没有配置 Key 时，页面会显示“当前为演示模式，未调用真实模型”，可用于完整体验界面和结构化输出，但不代表真实模型质量。关闭方式：关闭由 `启动原型.bat` 打开的 API/网页窗口，或在启动终端按 `Ctrl+C`。
@@ -19,12 +45,12 @@
 
 ## Cloudflare Pages
 
-Pages Functions 路由为 `GET /api/health` 和 `POST /api/generate`，前端请求格式与本地工作台一致。构建前会从显式白名单生成 `functions/_generated/runtime-knowledge.ts`，不会在 Functions 中读取本地文件或使用 `process.env`。
+Pages Functions 路由包括 `GET /api/health`、`POST /api/generate`、`POST /api/assessment/submit` 与受员工会话保护的 `/api/customer/assessment/resolve`。学生问卷保留在 `/assessment`；构建时从原学生端源码同步，不重做题面。Pages Function 只保存新云端提交，学生回执不返回分数；本地历史 SQLite 不上传。构建前仍会从显式白名单生成 `functions/_generated/runtime-knowledge.ts`，不会在 Functions 中读取本地文件或使用 `process.env`。
 
 GitHub Private Repository 的分支、构建命令、输出目录、Secret 和本地/云端功能边界见 [CLOUDFLARE_DEPLOYMENT_READY.md](CLOUDFLARE_DEPLOYMENT_READY.md)。
 
 ## 当前边界
 
-简历优化、数据库、登录、微信自动发送、DeepSeek 以外的 Provider 和正式历史记录均未实现；简历匹配方案作为独立本地 Flask 模块维护，不与主工作台的三种回复模式混用。云端入口会明确显示“云端暂未启用/等待人工核实”，不会假装已部署。灰色入口标注为“后续开发”。
+简历优化、微信自动发送、DeepSeek 以外的 Provider 和历史本地测评记录云端迁移均未实现；简历匹配方案作为独立本地 Flask 模块维护，不与主工作台的三种回复模式混用。Cloudflare Pages 的 D1 绑定、员工身份 Secrets 与原项目 Preview/Production 部署仍需在原账户内核验，代码存在不代表云端已启用。灰色入口标注为“后续开发”。
 
 运行时知识读取遵循 [agent/RUNTIME_LOAD_POLICY.md](agent/RUNTIME_LOAD_POLICY.md)，不会扫描整个项目 Markdown。

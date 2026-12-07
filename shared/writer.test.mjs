@@ -1,0 +1,6 @@
+import {it,expect} from 'vitest'
+import {writerInput,renderReply,guardReply} from './writer.mjs'
+import {decideSales,salesResult} from './sales.mjs'
+it('only passes minimal Writer facts, not complete risk and evidence objects',()=>{const brain=decideSales({facts:{}});const input=writerInput({...brain,risk_flags:['PRIVATE_INTERNAL_SENTINEL']},'还能投吗');expect(JSON.stringify(input)).not.toContain('PRIVATE_INTERNAL_SENTINEL');expect(input).not.toHaveProperty('verified_facts');expect(input).not.toHaveProperty('matches')})
+it('does not leak internal terms or append universal risk clauses',()=>{const result=salesResult('student_reply',{studentMessage:'北京台还能投吗',salesContext:{facts:{}}});expect(result.recommended_reply).not.toMatch(/业务方已确认|两个岗位池|销售状态机|通关条件|人工核验标记|全年可对接/);expect(result.recommended_reply).toContain('付费项目服务');expect(result.recommended_reply.split(/[。！？]/).filter(Boolean).length).toBeLessThanOrEqual(3)})
+it('Guard rejects fabricated claims, prices and internal terminology',()=>{const input=writerInput(decideSales({facts:{}}),'你好');for(const text of ['保证入职。','费用199元。','业务方已确认。','销售状态机通过。'])expect(()=>guardReply(text,input)).toThrow();expect(renderReply(input)).not.toContain('审核确认')})
