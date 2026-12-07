@@ -1,6 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import questionBank from '../assessment/student-source/questions.server.json' with { type: 'json' }
+import fs from 'node:fs'
+import questionBank from '../shared/assessment/question-bank.mjs'
 import { scoreAssessment } from '../shared/assessment/scoring.mjs'
+
+const sourceBank = JSON.parse(fs.readFileSync(new URL('../assessment/student-source/questions.server.json', import.meta.url), 'utf8'))
+if (JSON.stringify(sourceBank) !== JSON.stringify(questionBank)) {
+  throw new Error('question-bank.mjs drifted from questions.server.json; run node scripts/build-question-bank.mjs')
+}
 import { accessCodeDigest, makeAccessCode } from '../shared/assessment/store.mjs'
 
 const root = new URL('..', import.meta.url)

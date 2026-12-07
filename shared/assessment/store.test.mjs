@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import { sqliteD1 } from '../../server/sqlite-d1.mjs'
 import { Cipher } from '../crm/crypto.mjs'
-import questionBank from '../../assessment/student-source/questions.server.json' with { type: 'json' }
+import questionBank from './question-bank.mjs'
 import { handleStudentAssessmentRequest, normalizeAccessCode, resolveAssessment } from './store.mjs'
 
 const secret = 'assessment-unit-test-secret-only'

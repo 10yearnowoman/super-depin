@@ -1,4 +1,4 @@
-import questionBank from '../../assessment/student-source/questions.server.json' with { type: 'json' }
+import questionBank from './question-bank.mjs'
 
 export const INSTRUMENT_VERSION = 'depin-standard-104-v1.0'
 export const SCORE_VERSION = 'depin-standard-104-v1.0'

@@ -41,12 +41,16 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install, test, and build
+      - name: Install, test, build, and bundle Pages Functions
         run: |
           npm install --ignore-scripts
+          python3 assessment/student-source/build.py
+          node scripts/sync-assessment-page.mjs
           npm test
+          node scripts/check-assessment-score-parity.mjs
           npm run build
           npm run check:deploy
+          npm run check:pages-functions
 
   refuse-production:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'production'
@@ -79,6 +83,7 @@ jobs:
           npm install --ignore-scripts
           npm run build
           npm run check:deploy
+          npm run check:pages-functions
 
       - name: Deploy a Preview alias
         env:

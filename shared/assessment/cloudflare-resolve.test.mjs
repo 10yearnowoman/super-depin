@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { sqliteD1 } from '../../server/sqlite-d1.mjs'
 import { Cipher } from '../crm/crypto.mjs'
 import { handleStudentAssessmentRequest } from './store.mjs'
-import questionBank from '../../assessment/student-source/questions.server.json' with { type: 'json' }
+import questionBank from './question-bank.mjs'
 import { onRequest as preview } from '../../functions/api/preview'
 import { onRequest as resolveRoute } from '../../functions/api/customer/assessment/resolve'
 

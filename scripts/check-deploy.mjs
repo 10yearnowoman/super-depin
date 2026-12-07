@@ -61,6 +61,21 @@ for (const file of sensitiveFiles) {
     if (tracked) failures.push(`禁止提交敏感文件：${file}`)
   }
 }
+for (const rootName of ['functions', 'shared', 'scripts']) {
+  for (const file of await walk(rootName)) {
+    if (!/\.(?:mjs|cjs|js|ts|tsx)$/.test(file)) continue
+    const text = await fs.readFile(file, 'utf8')
+    if (/\bwith\s*\{\s*type\s*:|\bassert\s*\{\s*type\s*:/.test(text)) failures.push(`Pages 打包器无法解析 import attributes：${path.relative(root, file)}`)
+  }
+}
+try {
+  const bankSource = JSON.parse(await fs.readFile(path.join(root, 'assessment', 'student-source', 'questions.server.json'), 'utf8'))
+  const bankModule = await fs.readFile(path.join(root, 'shared', 'assessment', 'question-bank.mjs'), 'utf8')
+  const expectedBank = `// Generated from assessment/student-source/questions.server.json by scripts/build-question-bank.mjs. Do not edit.\nexport default ${JSON.stringify(bankSource)}\n`
+  if (bankModule !== expectedBank) failures.push('question-bank.mjs 与 questions.server.json 不一致，请运行 node scripts/build-question-bank.mjs')
+} catch {
+  failures.push('缺少由 questions.server.json 生成的 shared/assessment/question-bank.mjs')
+}
 for (const file of await walk('functions')) {
   if (!/\.(?:mjs|cjs|js|ts|tsx)$/.test(file)) continue
   const text = await fs.readFile(file, 'utf8')
