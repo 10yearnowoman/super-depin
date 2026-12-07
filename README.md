@@ -10,7 +10,7 @@
 
 学生回复和产品咨询已改为共享销售状态机、岗位条件函数和受规则约束的回复草稿。配置模型后，模型只补充内部解释，不决定匹配或报价权限；职业规划保持独立零销售。工作人员在事实面板录入已确认信息，未接客户长期档案。
 
-已读取本轮三份资料，2136条源记录在私有本地目录清洗为2147条检索记录（两个电影节拆分），另有8类行业JD参考。源资料全部标记具体项目及报价待核验，代码保留这些限制。私有岗位默认不加载；设置 JOBS_LOCAL_ENABLED=true 后仅本地Node服务可读取，云端没有岗位查询API。未创建D1资源、执行迁移或部署。
+已读取本轮三份资料，2136条源记录在私有本地目录清洗为2147条检索记录（两个电影节拆分），另有8类行业JD参考。源资料全部标记具体项目及报价待核验，代码保留这些限制。私有岗位默认不加载；设置 JOBS_LOCAL_ENABLED=true 后仅本地 Node 服务可读取私有目录。Pages 没有公开岗位查询 API。Agent 会话通过后，`/api/generate` 才在服务端读取已绑定的 PRIVATE_JOBS；私有源文件不进入前端包。未绑定该库时，状态是“未绑定”，不是库内零条匹配。
 
 运行、数据准备及Cloudflare上线依赖见 [本轮审查说明](docs/AGENT_1_1_REVIEW.md)。
 
@@ -20,7 +20,7 @@
 
 # 求职老师工作台（Cloudflare Pages 适配版）
 
-这是一个 Vite + Cloudflare Pages Functions 工作台，提供学生聊天回复、产品咨询和职业规划逐字稿三种任务；“简历匹配方案”仍通过主工作台的独立入口连接到仅限本地的 `tools/resume-matcher/` Flask 模块。没有 API Key 时进入明确的 Mock 演示模式，不保存真实学生历史、不连接数据库或云端服务。
+这是一个 Vite + Cloudflare Pages Functions 工作台，提供学生聊天回复、产品咨询和职业规划逐字稿三种任务。简历匹配仍是本地 `tools/resume-matcher/`，不是 Pages 工作台入口。没有 API Key 时，职业规划逐字稿进入明确的 Demo，响应里的 `model_call_made` 为 false；销售回复仍由规则引擎生成，不能把 Demo 当成真实模型成功。
 
 ## 启动
 
@@ -31,7 +31,7 @@
 
 如需本地真实模型：复制 `.env.example` 为 `.env.local`，只在服务端填写 `DEEPSEEK_API_KEY`、可选 `DEEPSEEK_BASE_URL` 与 `DEEPSEEK_MODEL`，然后重启 API。密钥不会进入前端构建产物或日志。Cloudflare Pages 上必须把 `DEEPSEEK_API_KEY` 配置为 Secret；可选配置 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL`，未配置模型时默认使用 `deepseek-v4-flash`。
 
-本地 P1「299职业规划交付」仍走原 FastAPI + SQLite Node 代理；内部 Key 只在本地服务端。Cloudflare Pages 构建另将同一份 `/assessment` 学生问卷作为静态资产，并由 Pages Function 在 `CRM_DB` D1 内保存新提交、计分和签发访问码。原本地 SQLite 历史数据不会上传，旧访问码仍由本地后端解析。Pages 版顾问解析使用现有企业微信员工会话和活动员工权限，在服务端直接查询 D1；不会调用本地 FastAPI，也不会使用Agent预览访问码。云端绑定、Secrets、原 Pages 项目与部署状态须按 [Cloudflare 测评接入说明](docs/CLOUDFLARE_ASSESSMENT.md)核对后再部署。
+本地 P1「299职业规划交付」仍走原 FastAPI + SQLite Node 代理；内部 Key 只在本地服务端。Cloudflare Pages 构建另将同一份 `/assessment` 学生问卷作为静态资产，并由 Pages Function 在 `CRM_DB` D1 内保存新提交、计分和签发访问码。原本地 SQLite 历史数据不会上传，旧访问码仍由本地后端解析。Pages 版顾问解析使用得聘 Agent 会话，在服务端直接查询 D1；不会调用本地 FastAPI，也不改成企业微信登录。云端绑定、Secrets、原 Pages 项目与部署状态须按 [Cloudflare 测评接入说明](docs/CLOUDFLARE_ASSESSMENT.md)核对后再部署。`.github/workflows/pages-ci.yml` 不会在普通推送时发布 Production。
 
 如本机默认端口 5173/8787 被占用，可在启动终端设置 `PORT=8788`、`LOCAL_AGENT_WEB_PORT=5174` 后运行 `pnpm dev`；Vite 会将 `/api` 转发到相同的 Node 端口。两项只影响本地监听端口。
 
@@ -45,7 +45,7 @@
 
 ## Cloudflare Pages
 
-Pages Functions 路由包括 `GET /api/health`、`POST /api/generate`、`POST /api/assessment/submit` 与受员工会话保护的 `/api/customer/assessment/resolve`。学生问卷保留在 `/assessment`；构建时从原学生端源码同步，不重做题面。Pages Function 只保存新云端提交，学生回执不返回分数；本地历史 SQLite 不上传。构建前仍会从显式白名单生成 `functions/_generated/runtime-knowledge.ts`，不会在 Functions 中读取本地文件或使用 `process.env`。
+Pages Functions 路由包括 `GET /api/health`、`POST /api/generate`、`POST /api/assessment/submit` 与受得聘 Agent 会话保护的 `POST /api/customer/assessment/resolve`。学生问卷保留在 `/assessment`；构建时从原学生端源码同步，不重做题面。Pages Function 只保存新云端提交，学生回执不返回分数；本地历史 SQLite 不上传。构建前仍会从显式白名单生成 `functions/_generated/runtime-knowledge.ts`，不会在 Functions 中读取本地文件或使用 `process.env`。
 
 GitHub Private Repository 的分支、构建命令、输出目录、Secret 和本地/云端功能边界见 [CLOUDFLARE_DEPLOYMENT_READY.md](CLOUDFLARE_DEPLOYMENT_READY.md)。
 

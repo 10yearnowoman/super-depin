@@ -2,6 +2,7 @@ import { parseContext, salesResult, assertCareerDelivery, explainSales, explanat
 import type { PagesFunction } from '../types'
 import { requirePreview, rateLimit } from '../_lib/access'
 import { generateAgent, modelFor, ProviderError } from '../_lib/agent-engine'
+import { annotateCatalog, loadWorkbenchCatalog } from '../_lib/sales-catalog'
 import { json, methodNotAllowed, options, originError, readJson, requestId, safeError, sameOrigin, textField } from '../_lib/http'
 import { knowledgeFor } from '../_lib/runtime'
 import { isAction, isMode } from '../_lib/schema'
@@ -42,6 +43,7 @@ export const onRequest: PagesFunction = async (context) => {
 
   const id = requestId()
   const started = Date.now()
+  let modelCallMade = false
   try {
     const body = await readJson(context.request, MAX_BODY_BYTES)
     if (!isMode(body.mode)) throw new Error('任务模式不正确。')
@@ -50,23 +52,36 @@ export const onRequest: PagesFunction = async (context) => {
     const form = cleanForm(body.form)
     const snapshot = action === 'reanalyze' ? undefined : body.snapshot
     const knowledge = knowledgeFor(body.mode)
-    let generated: {result:Record<string,unknown>;demoMode:boolean} = body.mode === 'career_script'
-      ? await generateAgent(body.mode, form, action, snapshot, context.env, knowledge.text)
-      : { result: salesResult(body.mode, form, [], action, snapshot as Parameters<typeof salesResult>[4]), demoMode: false }
-    if (body.mode !== 'career_script' && action === 'reanalyze' && context.env.DEEPSEEK_API_KEY?.trim()) {
-      const result = generated.result as ReturnType<typeof salesResult>
-      generated = {result: await explainSales(result, async brain => {
-        const explanation = await generateAgent(body.mode as 'student_reply' | 'product_consultation', {verified_sales_brain:brain,studentMessage:form.studentMessage}, 'reanalyze', undefined, context.env, explanationInstruction)
-        return String(explanation.result.recommended_reply)
-      }), demoMode:false}
+    let modelError: string | null = null
+    let generated: {result:Record<string,unknown>;demoMode:boolean}
+    if (body.mode === 'career_script') {
+      generated = await generateAgent(body.mode, form, action, snapshot, context.env, knowledge.text)
+      modelCallMade = generated.demoMode === false
+      generated.result.execution_mode = generated.demoMode ? 'demo' : 'real_model'
+      assertCareerDelivery(generated.result.recommended_reply)
+    } else {
+      const catalog = await loadWorkbenchCatalog(context.env)
+      const rules = annotateCatalog(salesResult(body.mode, form, catalog.jobs, action, snapshot as Parameters<typeof salesResult>[4], catalog.templates), catalog)
+      generated = { result: rules, demoMode: false }
+      if (action === 'reanalyze' && context.env.DEEPSEEK_API_KEY?.trim()) {
+        try {
+          generated = { result: await explainSales(rules, async brain => {
+            const explanation = await generateAgent(body.mode as 'student_reply' | 'product_consultation', {verified_sales_brain:brain,studentMessage:form.studentMessage}, 'reanalyze', undefined, context.env, explanationInstruction)
+            return String(explanation.result.recommended_reply)
+          }), demoMode: false }
+          modelCallMade = true
+        } catch (error) {
+          modelCallMade = false
+          modelError = error instanceof ProviderError ? error.errorType : 'model_explanation_failed'
+        }
+      }
     }
-    if (body.mode === 'career_script') assertCareerDelivery(generated.result.recommended_reply)
-    console.info(JSON.stringify({ request_id: id, provider_status: generated.result.execution_mode === 'rules' || generated.demoMode ? null : 200, provider_error_code: null, model: modelFor(context.env), duration_ms: Date.now() - started }))
-    return json(context.request, context.env, 200, { ...generated.result, demo_mode: generated.demoMode, request_id: id })
+    console.info(JSON.stringify({ request_id: id, provider_status: modelCallMade ? 200 : null, provider_error_code: modelError, model: modelFor(context.env), duration_ms: Date.now() - started, model_call_made: modelCallMade }))
+    return json(context.request, context.env, 200, { ...generated.result, demo_mode: generated.demoMode, model_call_made: modelCallMade, ...(modelError ? { model_error: modelError } : {}), request_id: id })
   } catch (error) {
     const providerError = error instanceof ProviderError ? error : null
-    console.error(JSON.stringify({ request_id: id, provider_status: providerError?.providerStatus ?? null, provider_error_code: providerError?.providerErrorCode ?? null, model: modelFor(context.env), duration_ms: Date.now() - started }))
-    if (providerError) return json(context.request, context.env, providerError.providerStatus && providerError.providerStatus >= 400 ? providerError.providerStatus : 502, { error: providerError.message, error_type: providerError.errorType, provider_status: providerError.providerStatus, provider_error_code: providerError.providerErrorCode, request_id: id })
-    return json(context.request, context.env, 400, { error: safeError(error, '生成失败，请稍后重试。'), request_id: id })
+    console.error(JSON.stringify({ request_id: id, provider_status: providerError?.providerStatus ?? null, provider_error_code: providerError?.providerErrorCode ?? null, model: modelFor(context.env), duration_ms: Date.now() - started, model_call_made: false }))
+    if (providerError) return json(context.request, context.env, providerError.providerStatus && providerError.providerStatus >= 400 ? providerError.providerStatus : 502, { error: providerError.message, error_type: providerError.errorType, provider_status: providerError.providerStatus, provider_error_code: providerError.providerErrorCode, model_call_made: false, request_id: id })
+    return json(context.request, context.env, 400, { error: safeError(error, '生成失败，请稍后重试。'), model_call_made: modelCallMade, request_id: id })
   }
 }

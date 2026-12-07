@@ -1,10 +1,18 @@
 # Cloudflare Pages 上线前最终清单
 
-## 当前结论（2026-11-11复核）
+## 当前部署记录（2026-12-07）
 
-本文件其余段落保留自早期部署准备记录，不能证明当前 Cloudflare 项目、绑定、Secrets 或生产部署状态。当前代码检出为 `codex/p1-299-assessment-agent`，本地 `HEAD` 与 GitHub `main` 都是 `a7ccd71b1d69f6e936a3682a53e7abb959a0b8de`；P1 尚有未提交工作区改动，GitHub 上没有同名远程分支。GitHub API 当前显示仓库可公开访问，旧记录中的“Private”不准确。
+本文件后半部分保留早期准备记录，其中的提交号、分支名和“简历匹配方案仍是云端入口”不再描述当前工作台。当前可追溯路径是：
 
-本轮已在代码中加入 Pages D1 测评适配，但尚未推送代码、应用远程迁移或部署。Cloudflare 账号登录已完成；Workers & Pages 项目列表在控制台持续停留在加载状态，因此原 Pages 项目名、原网址、Production 最新部署与现有 D1/Secrets 仍未核实。不要根据旧清单把本分支或本文件里的 Production 配置当作已确认信息。
+- 仓库根目录 `wrangler.toml` 只记录 Pages 项目名 `super-depin`、`compatibility_date` 和 `pages_build_output_dir = "dist"`。数据库 ID 与 Secrets 不写进这个文件，继续留在 Cloudflare 控制台。
+- `npm run build` 生成前端、同步 `/assessment`，并在设置了 `CF_PAGES_COMMIT_SHA` 或 `GITHUB_SHA` 时把提交写入 `functions/_generated/build-meta.ts`。`GET /api/health` 的 `build_commit` / `build_source` 用来区分本次构建来自 Pages、GitHub Actions 还是本地。
+- `.github/workflows/pages-ci.yml` 在 push 和 pull request 上运行测试与 `npm run check:deploy`，不部署。手动运行且目标为 preview 时，才用 `wrangler pages deploy` 发到 `preview-<commit>` 别名。目标为 production 时工作流直接失败。
+- 顾问解析是 `POST /api/customer/assessment/resolve`，校验得聘 Agent 会话。它不是企业微信登录。
+- 本文件不表示 Production 已经发布，也不授权修改 Production Secrets 或 D1。发布前仍要记录当前 Production deployment id，并只对选中的数据库应用尚缺的 `003`、`004`，以及在决定启用岗位库后才应用 `001` 和 `005`。
+
+## 早期记录（2026-11-11，仅供对照）
+
+本段以下的旧结论不能证明当前 Cloudflare 项目、绑定、Secrets 或生产部署状态。不要把旧提交 `a7ccd71` 或已移除的简历匹配按钮当作当前云端行为。
 
 Cloudflare Pages 使用根目录 `functions/` 的文件路径生成 Pages Functions 路由；本项目的 `functions/api/health.ts`、`functions/api/generate.ts` 与 `functions/api/preview.ts` 分别对应 `/api/health`、`/api/generate` 与 `/api/preview`。参考：[Pages Functions 入门](https://developers.cloudflare.com/pages/functions/get-started/) 和 [Functions 路由](https://developers.cloudflare.com/pages/functions/routing/)。
 

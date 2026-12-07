@@ -245,3 +245,61 @@ test('an aborted submission recovers from the stuck state and keeps the draft re
   assert.equal(saved.submissionKey, 'b9ce7482-13ef-4d48-9f69-b2b65238105a')
   page.window.close()
 })
+
+test('a 41-character name is blocked before submit and the local draft stays', async () => {
+  let calls = 0
+  const state = completeReviewState({ consent: true })
+  state.profile = { ...state.profile, name: '名'.repeat(41) }
+  const page = createPage(state, async () => { calls += 1; throw new Error('Unexpected fetch') })
+  page.window.document.getElementById('submit').click()
+  await waitFor(() => page.window.document.getElementById('err')?.textContent.includes('姓名超出40字'))
+  assert.equal(calls, 0)
+  const saved = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
+  assert.equal(Object.keys(saved.answers).length, 104)
+  assert.equal(saved.profile.name, '名'.repeat(41))
+  page.window.close()
+})
+
+test('profile fields are trimmed before the length check and an over-long experience is kept locally', async () => {
+  const requests = []
+  const state = completeReviewState({ consent: true })
+  state.profile = { ...state.profile, name: '  林同学  ', school: '  测试大学  ' }
+  const page = createPage(state, async (_url, init) => {
+    requests.push(JSON.parse(init.body))
+    return { ok: true, status: 200, json: async () => ({ submitted_at: 1 }) }
+  })
+  page.window.document.getElementById('submit').click()
+  await waitFor(() => requests.length === 1 && page.window.document.getElementById('err')?.textContent.includes('有效访问码'))
+  assert.equal(requests[0].profile.name, '林同学')
+  assert.equal(requests[0].profile.school, '测试大学')
+  const trimmedDraft = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
+  assert.equal(trimmedDraft.profile.name, '林同学')
+  assert.equal(Object.keys(trimmedDraft.answers).length, 104)
+  page.window.close()
+
+  let blockedCalls = 0
+  const blocked = completeReviewState({ consent: true })
+  blocked.profile = { ...blocked.profile, experience: '经'.repeat(1201), question: '问'.repeat(1001) }
+  const blockedPage = createPage(blocked, async () => { blockedCalls += 1; throw new Error('Unexpected fetch') })
+  blockedPage.window.document.getElementById('submit').click()
+  await waitFor(() => blockedPage.window.document.getElementById('err')?.textContent.includes('经历超出1200字'))
+  assert.equal(blockedCalls, 0)
+  const saved = JSON.parse(blockedPage.window.localStorage.getItem(STORAGE_KEY))
+  assert.equal(saved.profile.experience.length, 1201)
+  assert.equal(Object.keys(saved.answers).length, 104)
+  blockedPage.window.close()
+})
+
+test('an out-of-range answer does not submit and does not clear local answers', async () => {
+  let calls = 0
+  const state = completeReviewState({ consent: true })
+  state.answers.R001 = 6
+  const page = createPage(state, async () => { calls += 1; throw new Error('Unexpected fetch') })
+  page.window.document.getElementById('submit').click()
+  await waitFor(() => page.window.document.getElementById('err')?.textContent.includes('答案格式无效'))
+  assert.equal(calls, 0)
+  const saved = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
+  assert.equal(saved.answers.R001, 6)
+  assert.equal(Object.keys(saved.answers).length, 104)
+  page.window.close()
+})

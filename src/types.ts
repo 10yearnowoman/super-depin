@@ -45,6 +45,9 @@ export type Result = {
   facts_used: string[]
   uncertain_items: string[]
   demo_mode: boolean
+  model_call_made?: boolean
+  model_error?: string
+  catalog_status?: string
   request_id: string
   locked_snapshot?: string
 }

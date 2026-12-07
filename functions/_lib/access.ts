@@ -44,6 +44,22 @@ async function hmacHex(secret: string, value: string): Promise<string> {
   return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function missingTable(error: unknown, table: string): boolean {
+  return new RegExp(`no such table:\\s*${table}\\b`, 'i').test(errorText(error))
+}
+
+function schemaMissingResponse(request: Request, env: Env): Response {
+  return json(request, env, 503, {
+    error: 'agent_access_rate_limit_schema_missing',
+    migration: 'database/004_agent_access_attempts.sql',
+    code_evaluated: false,
+  })
+}
+
 function constantTimeEqual(left: string, right: string): boolean {
   const a = new TextEncoder().encode(left)
   const b = new TextEncoder().encode(right)
@@ -109,19 +125,22 @@ export async function establishPreview(context: PagesContext, accessCode: string
   if (!secret) return json(request, env, 503, { error: 'agent_access_code_not_configured' })
   const now = Date.now()
   const persistentKey = env.CRM_DB ? await hmacHex(secret, `depin-agent-access-ip-v1:${clientKey(request)}`) : null
-  if (persistentKey) {
+  let locked = false
+  if (persistentKey && env.CRM_DB) {
     try {
-      await env.CRM_DB!.prepare('DELETE FROM agent_access_attempts WHERE reset_at<=?').bind(Math.floor(now / 1000)).run()
-      const current = await env.CRM_DB!.prepare('SELECT count,reset_at FROM agent_access_attempts WHERE ip_key=?').bind(persistentKey).first<{ count: number; reset_at: number }>()
-      if (current && current.reset_at > Math.floor(now / 1000) && current.count >= MAX_FAILURES) return json(request, env, 429, { error: '访问码尝试次数过多，请稍后再试。' })
-    } catch {
-      return json(request, env, 503, { error: 'agent_access_rate_limit_unavailable' })
+      await env.CRM_DB.prepare('DELETE FROM agent_access_attempts WHERE reset_at<=?').bind(Math.floor(now / 1000)).run()
+      const current = await env.CRM_DB.prepare('SELECT count,reset_at FROM agent_access_attempts WHERE ip_key=?').bind(persistentKey).first<{ count: number; reset_at: number }>()
+      locked = Boolean(current && current.reset_at > Math.floor(now / 1000) && current.count >= MAX_FAILURES)
+    } catch (error) {
+      if (missingTable(error, 'agent_access_attempts')) return schemaMissingResponse(request, env)
+      return json(request, env, 503, { error: 'agent_access_rate_limit_unavailable', code_evaluated: false })
     }
   } else {
     const key = clientKey(request)
     const current = attempts.get(key)
-    if (current && current.resetAt > now && current.count >= MAX_FAILURES) return json(request, env, 429, { error: '访问码尝试次数过多，请稍后再试。' })
+    locked = Boolean(current && current.resetAt > now && current.count >= MAX_FAILURES)
   }
+  if (locked) return json(request, env, 429, { error: '访问码尝试次数过多，请稍后再试。' })
   if (!constantTimeEqual(accessCode, secret)) {
     if (persistentKey && env.CRM_DB) {
       try {
@@ -134,8 +153,9 @@ export async function establishPreview(context: PagesContext, accessCode: string
           .bind(persistentKey, current + WINDOW_MS / 1000, current, current, current + WINDOW_MS / 1000, current, MAX_FAILURES)
           .first<{ count: number }>()
         if (!slot) return json(request, env, 429, { error: '访问码尝试次数过多，请稍后再试。' })
-      } catch {
-        return json(request, env, 503, { error: 'agent_access_rate_limit_unavailable' })
+      } catch (error) {
+        if (missingTable(error, 'agent_access_attempts')) return schemaMissingResponse(request, env)
+        return json(request, env, 503, { error: 'agent_access_rate_limit_unavailable', code_evaluated: true })
       }
     } else {
       const key = clientKey(request)
@@ -145,8 +165,9 @@ export async function establishPreview(context: PagesContext, accessCode: string
     return json(request, env, 401, { error: '访问码不正确，请重新输入。', code_required: true })
   }
   if (persistentKey && env.CRM_DB) {
-    try { await env.CRM_DB.prepare('DELETE FROM agent_access_attempts WHERE ip_key=?').bind(persistentKey).run() } catch {
-      return json(request, env, 503, { error: 'agent_access_rate_limit_unavailable' })
+    try { await env.CRM_DB.prepare('DELETE FROM agent_access_attempts WHERE ip_key=?').bind(persistentKey).run() } catch (error) {
+      if (missingTable(error, 'agent_access_attempts')) return schemaMissingResponse(request, env)
+      return json(request, env, 503, { error: 'agent_access_rate_limit_unavailable', code_evaluated: true, code_accepted: true })
     }
   } else {
     attempts.delete(clientKey(request))

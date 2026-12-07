@@ -103,4 +103,34 @@ describe('Cloudflare D1 assessment flow', () => {
     expect(db.raw.prepare('SELECT count(*) AS n FROM assessment_submit_limits').get().n).toBe(1)
     expect(db.raw.prepare('SELECT ip_key FROM assessment_submit_limits').get().ip_key).not.toContain('198.51.100.11')
   })
+
+  it('trims profile text before measuring length and still rejects 41 characters', async () => {
+    const padded = submissionFor('6a1d4c2e-1b70-4f5a-9c33-0b5e8d7a1111')
+    padded.profile = { ...padded.profile, name: ` ${'测'.repeat(40)} `, school: ' 虚构测试学校 ' }
+    const accepted = await handleStudentAssessmentRequest(requestFor(padded), { db, cipher, accessCodeSecret: secret, allowedOrigin: origin, remoteAddress: '203.0.113.40' })
+    expect(accepted.status).toBe(200)
+    const receipt = await accepted.json()
+    const resolved = await resolveAssessment(db, cipher, secret, receipt.access_code, employee)
+    expect(resolved.profile.name).toBe('测'.repeat(40))
+    expect(resolved.profile.school).toBe('虚构测试学校')
+
+    const tooLong = submissionFor('6a1d4c2e-1b70-4f5a-9c33-0b5e8d7a2222')
+    tooLong.profile = { ...tooLong.profile, name: '测'.repeat(41) }
+    const rejected = await handleStudentAssessmentRequest(requestFor(tooLong), { db, cipher, accessCodeSecret: secret, allowedOrigin: origin, remoteAddress: '203.0.113.41' })
+    expect(rejected.status).toBe(422)
+    expect((await rejected.json()).error).toBe('profile_invalid')
+  })
+
+  it('names a missing assessment table instead of treating the submission as invalid input', async () => {
+    const bare = sqliteD1(':memory:')
+    try {
+      const response = await handleStudentAssessmentRequest(requestFor(submissionFor('6a1d4c2e-1b70-4f5a-9c33-0b5e8d7a3333')), {
+        db: bare, cipher, accessCodeSecret: secret, allowedOrigin: origin, remoteAddress: '203.0.113.42',
+      })
+      expect(response.status).toBe(503)
+      expect(await response.json()).toEqual({ error: 'assessment_schema_missing', migration: 'database/003_assessment.sql' })
+    } finally {
+      bare.close()
+    }
+  })
 })

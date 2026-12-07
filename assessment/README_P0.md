@@ -49,7 +49,9 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8765
 
 ### 得聘 Agent 工作台接入
 
-Agent 复用现有 `/wecom/sidebar` 聊天侧栏，在工作台入口中增加「299职业规划交付」。该入口通过 `/api/customer/assessment/resolve` 访问 Agent 服务端；请求须带有效的企业微信员工 OAuth 会话，且员工仍处于启用状态。本地虚构演示会话不能解析真实测评。
+当前 Pages 路径以 `docs/CLOUDFLARE_ASSESSMENT.md` 为准：`/api/customer/assessment/resolve` 要求得聘 Agent 会话，不要求企业微信 OAuth。下面段落保留 P0 接入时的记录。
+
+Agent 工作台入口为「299职业规划交付」。该入口通过 `/api/customer/assessment/resolve` 访问服务端；请求须带有效的得聘 Agent 会话。本地虚构演示会话不能解析真实测评。
 
 Agent 服务端需要设置 `ASSESSMENT_API_ORIGIN` 和 `ASSESSMENT_INTERNAL_API_KEY`。前者指向可由 Agent 服务端访问的 FastAPI HTTPS 根地址；后者只配置在 Agent 服务端，并与 FastAPI 的 `DEPIN_INTERNAL_API_KEY` 保持一致。两项均不得设置为 `VITE_` 前缀或下发给浏览器。缺少配置时查询接口失败关闭；本次代码修改不包含生产环境配置或部署。
 

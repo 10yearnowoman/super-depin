@@ -17,6 +17,13 @@ export class AssessmentError extends Error {
   }
 }
 
+function schemaMigration(error) {
+  const message = error instanceof Error ? error.message : String(error)
+  if (/no such table:\s*assessment_(?:submissions|access_audit|submit_limits|resolve_limits)\b/i.test(message)) return 'database/003_assessment.sql'
+  if (/no such table:\s*agent_access_attempts\b/i.test(message)) return 'database/004_agent_access_attempts.sql'
+  return ''
+}
+
 function stmt(db, sql, ...values) {
   return db.prepare(sql).bind(...values)
 }
@@ -87,8 +94,10 @@ function normalizeSubmission(payload) {
   const profile = {}
   for (const [key, limit] of Object.entries(PROFILE_LIMITS)) {
     const value = rawProfile[key] ?? ''
-    if (typeof value !== 'string' || unicodeLength(value) > limit) throw new AssessmentError('profile_invalid', 422)
-    profile[key] = value.trim()
+    if (typeof value !== 'string') throw new AssessmentError('profile_invalid', 422)
+    const trimmed = value.trim()
+    if (unicodeLength(trimmed) > limit) throw new AssessmentError('profile_invalid', 422)
+    profile[key] = trimmed
   }
   if (['name', 'school', 'major', 'grade'].some(key => !profile[key])) throw new AssessmentError('profile_incomplete', 422)
 
@@ -270,6 +279,8 @@ export async function handleStudentAssessmentRequest(request, { db, cipher, acce
     const receipt = await submitAssessment(db, cipher, accessCodeSecret, body)
     return json(200, receipt)
   } catch (error) {
+    const migration = schemaMigration(error)
+    if (migration) return json(503, { error: migration.endsWith('004_agent_access_attempts.sql') ? 'agent_access_rate_limit_schema_missing' : 'assessment_schema_missing', migration })
     const status = error instanceof AssessmentError ? error.status : 503
     return json(status, { error: error instanceof AssessmentError ? error.code : 'assessment_service_unavailable' })
   }

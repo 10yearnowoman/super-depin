@@ -24,8 +24,11 @@ async function walk(target) {
 }
 
 const failures = []
-for (const route of ['functions/api/health.ts', 'functions/api/generate.ts', 'functions/api/preview.ts', 'functions/api/assessment/submit.ts', 'functions/api/customer/[[path]].ts']) {
+for (const route of ['functions/api/health.ts', 'functions/api/generate.ts', 'functions/api/preview.ts', 'functions/api/assessment/submit.ts', 'functions/api/customer/[[path]].ts', 'functions/api/customer/assessment/resolve.ts']) {
   try { await fs.access(path.join(root, route)) } catch { failures.push(`缺少 Cloudflare Pages Function 路由：${route}`) }
+}
+for (const file of ['functions/_generated/build-meta.ts', 'database/003_assessment.sql', 'database/004_agent_access_attempts.sql', 'database/005_industry_reference.sql', 'wrangler.toml', '.github/workflows/pages-ci.yml']) {
+  try { await fs.access(path.join(root, file)) } catch { failures.push(`缺少可追溯部署文件：${file}`) }
 }
 try {
   const studentPage = await fs.readFile(path.join(root, 'dist', 'assessment', 'index.html'), 'utf8')

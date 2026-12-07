@@ -13,7 +13,7 @@ export interface Env {
   ASSESSMENT_INTERNAL_API_KEY?: string
   ASSESSMENT_ACCESS_CODE_SECRET?: string
 
-  // Optional future private D1 binding; no HTTP reader until trusted staff authentication is implemented.
+  // Optional D1 binding. /api/generate reads it only after the agent session. There is no public jobs route.
   PRIVATE_JOBS?: import('./_lib/private-jobs').PrivateJobsDatabase
   APP_ORIGIN?: string
   ALLOWED_ORIGIN?: string

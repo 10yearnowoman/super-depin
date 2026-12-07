@@ -44,7 +44,7 @@ PowerShell中设置 `$env:JOBS_LOCAL_ENABLED='true'` 后运行 `pnpm dev`；私�
 
 ## Cloudflare部署边界
 
-Pages当前不加载私有岗位或行业模板，也无岗位查询HTTP API。只交付未执行的 database/001_private_jobs.sql、可选PRIVATE_JOBS类型以及内部queryPrivateJobs适配器。现有共享预览码不能替代工作人员身份。
+2026-12-07 起，Pages 在 Agent 会话通过后可由 `/api/generate` 读取已绑定的 PRIVATE_JOBS；仍无公开岗位查询 HTTP API。下文是当时的记录：Pages当时不加载私有岗位或行业模板，也无岗位查询HTTP API。只交付未执行的 database/001_private_jobs.sql、可选PRIVATE_JOBS类型以及内部queryPrivateJobs适配器。现有共享预览码不能替代工作人员身份。
 
 上线需负责人另行配置可信身份认证（验证JWT签名、受众、有效期）、工作人员jobs:read权限、D1绑定、生产/预览隔离、私有导入及数据更新流程。认证未完成前禁止挂公开岗位接口。D1适配器、迁移均未对真实Cloudflare资源验证；大规模数据库索引和分页性能须在配置后测量。
 

@@ -6,6 +6,8 @@ describe('assessment resolution errors', () => {
     expect(assessmentResolveErrorMessage(400, 'invalid_access_code')).toContain('访问码格式错误')
     expect(assessmentResolveErrorMessage(404, 'assessment_not_found')).toContain('当前Cloudflare测试环境未找到')
     expect(assessmentResolveErrorMessage(503, 'assessment_service_unavailable')).toContain('服务异常')
+    expect(assessmentResolveErrorMessage(503, 'assessment_schema_missing')).toContain('003_assessment.sql')
+    expect(assessmentResolveErrorMessage(503, 'agent_access_rate_limit_schema_missing')).toContain('尚未被判定为错误')
     expect(assessmentResolveErrorMessage(404, 'assessment_not_found')).toContain('HTTP 404 · assessment_not_found')
   })
 })

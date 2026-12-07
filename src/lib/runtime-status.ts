@@ -1,4 +1,22 @@
-export type RuntimeHealth = { ok: boolean; deepseek_configured?: boolean; model?: string; model_connection_status?: string; private_jobs_loaded?: number; industry_templates_loaded?: number }
+export type RuntimeHealth = { ok: boolean; deepseek_configured?: boolean; model?: string; model_connection_status?: string; private_jobs_loaded?: number; industry_templates_loaded?: number; industry_templates_status?: string; catalog_status?: string; build_commit?: string | null; build_source?: string }
+
+export function agentAccessMessage(payload: { error?: unknown; code_accepted?: unknown }): string {
+  const code = typeof payload.error === 'string' ? payload.error : ''
+  if (code === 'agent_access_rate_limit_schema_missing') return '登录限流表尚未建立（database/004_agent_access_attempts.sql）。访问码尚未被判定为错误，请先完成迁移后再试。'
+  if (code === 'agent_access_rate_limit_unavailable' && payload.code_accepted === true) return '访问码已核对，但限流状态没能写回，会话未发放。请稍后重试，不要更换访问码。'
+  if (code === 'agent_access_rate_limit_unavailable') return '访问限流暂时不可用，访问码尚未被判定为错误。请稍后重试。'
+  if (code === 'agent_access_code_not_configured') return '得聘Agent访问码尚未配置，请联系管理员。'
+  if (code) return code
+  return '访问码验证失败，请重试。'
+}
+
+export function catalogStatusLabel(status: string | undefined, loaded: number | undefined): string {
+  if (status === 'unbound') return '未绑定（不是零条匹配）'
+  if (status === 'schema_missing') return '已绑定但缺表'
+  if (status === 'unavailable') return '读取失败'
+  if (status === 'ready') return `已连接 ${loaded ?? 0} 条`
+  return loaded === undefined ? '待检查' : String(loaded)
+}
 export function runtimeLabel(health: RuntimeHealth | null): string {
   if (!health?.ok) return '正在检查运行环境或后端不可用'
   if (!health.deepseek_configured) return 'DeepSeek 未配置｜学生回复为规则草稿，职业规划为 Demo'

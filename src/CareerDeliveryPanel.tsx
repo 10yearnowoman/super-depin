@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { agentAccessMessage } from './lib/runtime-status'
 import questionBank from '../assessment/student-source/questions.server.json'
 
 export type AssessmentCareerContext = {
@@ -84,7 +85,9 @@ export function assessmentResolveErrorMessage(status: number, rawCode: unknown):
   const messages: Record<string, string> = {
     agent_session_required: '得聘Agent访问会话已失效，请重新验证Agent访问码。',
     agent_access_code_not_configured: '得聘Agent访问码尚未配置，请联系管理员。',
-    agent_access_rate_limit_unavailable: '访问验证服务暂不可用，请联系管理员。',
+    agent_access_rate_limit_schema_missing: '登录限流表尚未建立（database/004_agent_access_attempts.sql）。访问码尚未被判定为错误。',
+    agent_access_rate_limit_unavailable: '访问限流暂时不可用。若提示访问码已核对，请稍后重试，不要更换访问码。',
+    assessment_schema_missing: '测评数据表尚未建立（database/003_assessment.sql）。访问码尚未被判定为错误。',
     origin_not_allowed: '请求来源校验失败，请从得聘Agent工作台重新打开。',
     assessment_not_found: '当前Cloudflare测试环境未找到这条记录。请检查访问码是否由当前Preview测试环境签发；本地FastAPI数据库与Cloudflare Preview数据库不互通。',
     assessment_proxy_not_configured: '本地测评解析尚未启用；请在服务端配置测评后端地址和内部密钥。',
@@ -149,13 +152,7 @@ export default function CareerDeliveryPanel({
         body: JSON.stringify({ access_code: agentAccessCode }),
       })
       const payload = await response.json()
-      if (!response.ok) {
-        const messages: Record<string, string> = {
-          agent_access_code_not_configured: '得聘Agent访问码尚未配置，请联系管理员。',
-          agent_access_rate_limit_unavailable: '访问验证服务暂不可用，请联系管理员。',
-        }
-        throw new Error(messages[payload.error] || payload.error || '访问码验证失败，请重试。')
-      }
+      if (!response.ok) throw new Error(agentAccessMessage(payload))
       setAgentAccessCode('')
       setAgentAuthenticated(true)
     } catch (cause) {

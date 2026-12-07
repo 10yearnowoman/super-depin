@@ -40,6 +40,10 @@ export async function resolveAssessmentForAgent(request: Request, env: Env): Pro
     return json(request, env, 200, record as Record<string, unknown>, { 'referrer-policy': 'no-referrer' })
   } catch (error) {
     if (error instanceof AssessmentError) return json(request, env, error.status, { error: error.code })
+    const message = error instanceof Error ? error.message : String(error)
+    if (/no such table:\s*assessment_(?:submissions|access_audit|submit_limits|resolve_limits)\b/i.test(message)) {
+      return json(request, env, 503, { error: 'assessment_schema_missing', migration: 'database/003_assessment.sql' })
+    }
     return json(request, env, 503, { error: 'assessment_service_unavailable' })
   }
 }

@@ -1,4 +1,4 @@
-import { runtimeLabel, resultLabel, satisfiedConditions, type RuntimeHealth } from './lib/runtime-status'
+import { agentAccessMessage, catalogStatusLabel, runtimeLabel, resultLabel, satisfiedConditions, type RuntimeHealth } from './lib/runtime-status'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormState, RefinementAction, Result, TaskMode } from './types'
 import { hasForbiddenClaim, isCareerScriptClean, modeLabel } from './lib/guards'
@@ -68,6 +68,8 @@ function App() {
       if ((payload as Result).execution_mode === 'rules_with_model_explanation') setNotice('销售权限由规则确定，模型仅补充内部解释；对客草稿须人工审阅。')
       if ((payload as Result).execution_mode === 'rules') setNotice('本轮为规则状态机及模板草稿，须人工审阅；未调用模型。')
       if ((payload as Result).demo_mode) setNotice('当前为演示模式，未调用真实模型。')
+      if ((payload as Result).model_error) setNotice('规则草稿已保留。模型解释没有成功，不能当作真实模型结果。')
+      if ((payload as Result).model_call_made === false && (payload as Result).execution_mode === 'real_model') setNotice('本次没有真实模型调用，不能当作 DeepSeek 成功。')
     } catch (err) { setError(err instanceof Error ? err.message : '生成失败，请稍后重试。') }
     finally { setLoading(false) }
   }
@@ -78,7 +80,7 @@ function App() {
     try {
       const response = await fetch('/api/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'include', body: JSON.stringify({ access_code: previewCode }) })
       const payload = await response.json()
-      if (!response.ok) throw new Error(payload.error || '访问码验证失败，请重试。')
+      if (!response.ok) throw new Error(agentAccessMessage(payload))
       const retryAction = pendingAction || 'reanalyze'
       setPreviewCode(''); setPreviewCodeRequired(false); setPendingAction(null)
       await generate(retryAction)
@@ -117,7 +119,7 @@ function App() {
     </nav>
     <details className="system-status">
       <summary><span className="system-status-dot" aria-hidden="true" />系统状态：{runtimeLabel(runtime)}</summary>
-      <div className="alert demo system-status-panel" role="status"><p>模型：{runtime?.model || '待检查'}；本地岗位：{runtime?.private_jobs_loaded ?? '待检查'}；行业参考：{runtime?.industry_templates_loaded ?? '待检查'}</p><button onClick={()=>void refreshRuntime()}>刷新运行状态</button>{runtime?.ok && !runtime.deepseek_configured && <p>在本机 F:\enterprise-agent\.env.local 配置 DEEPSEEK_API_KEY 后重启后端；不要使用 VITE_ 前缀，不要在聊天中提供密钥。</p>}</div>
+      <div className="alert demo system-status-panel" role="status"><p>模型：{runtime?.model || '待检查'}；构建：{runtime?.build_commit || runtime?.build_source || '待检查'}；岗位库：{catalogStatusLabel(runtime?.catalog_status, runtime?.private_jobs_loaded)}；行业参考：{catalogStatusLabel(runtime?.industry_templates_status, runtime?.industry_templates_loaded)}</p><button onClick={()=>void refreshRuntime()}>刷新运行状态</button>{runtime?.ok && !runtime.deepseek_configured && <p>DeepSeek 未配置时，职业规划逐字稿是 Demo，不代表真实模型已成功。密钥只放在服务端，不要用 VITE_ 前缀，也不要写进页面。</p>}</div>
     </details>
     {assessmentView ? <main className="assessment-workspace"><CareerDeliveryPanel resolverPath={import.meta.env.DEV ? '/api/assessment/resolve' : '/api/customer/assessment/resolve'} onUseForCareer={useAssessmentForCareer} /></main> : <main className="workspace">
       <section className="card input-card"><div className="card-heading"><div><span className="section-kicker">INPUT / {modeLabel(mode)}</span><h2>本轮信息</h2></div><p>{modeHint}</p></div>

@@ -1,0 +1,7 @@
+# Cloudflare Pages project `super-depin`.
+# This file records how a Git commit becomes a Pages build. It does not deploy.
+# D1 IDs and Secrets stay in the Cloudflare dashboard for this project.
+# Do not put database IDs, access codes, or API keys in this file.
+name = "super-depin"
+compatibility_date = "2026-12-07"
+pages_build_output_dir = "dist"
