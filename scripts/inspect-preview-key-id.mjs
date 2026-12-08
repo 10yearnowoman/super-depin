@@ -128,23 +128,27 @@ let parsed = null
 if (report.customer_data_keys_value_present) {
   try { parsed = JSON.parse(rawKeys) } catch { parsed = null }
 }
-if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-  report.stop_reason = report.customer_data_keys_value_present ? 'customer_data_keys_unreadable' : 'customer_data_keys_value_not_returned'
-  emit(report)
-  process.exit(0)
-}
-const material = parsed[kid]
-report.kid_in_customer_data_keys = Object.prototype.hasOwnProperty.call(parsed, kid)
-report.key_length_valid = keyBytes(material) === 32
-report.can_prove = report.kid_in_customer_data_keys && report.key_length_valid
-if (!report.can_prove) {
-  report.stop_reason = 'kid_not_a_valid_key'
+if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+  const material = parsed[kid]
+  report.kid_in_customer_data_keys = Object.prototype.hasOwnProperty.call(parsed, kid)
+  report.key_length_valid = keyBytes(material) === 32
+  report.can_prove = report.kid_in_customer_data_keys && report.key_length_valid
+  if (!report.can_prove) {
+    report.stop_reason = 'kid_not_a_valid_key'
+    emit(report)
+    process.exit(0)
+  }
+} else if (report.customer_data_keys_value_present) {
+  report.stop_reason = 'customer_data_keys_unreadable'
   emit(report)
   process.exit(0)
 }
 
+const beforeNames = Object.keys(preview.env_vars || {}).sort()
+const beforeProductionNames = Object.keys(production.env_vars || {}).sort()
+report.partial_update = 'patch_sends_only_preview_key_id'
 if (process.env.WRITE_PREVIEW_KEY_ID !== '1') {
-  report.stop_reason = 'proven_not_written'
+  report.stop_reason = report.can_prove ? 'proven_not_written' : 'consistent_not_written'
   emit(report)
   process.exit(0)
 }
@@ -173,7 +177,15 @@ report.preserved_names = Object.fromEntries(PRESERVE.map(name => [name, afterNam
 report.preserved_names.CUSTOMER_ACTIVE_KEY_ID = afterNames.has('CUSTOMER_ACTIVE_KEY_ID')
 const afterCrm = afterPreview.d1_databases?.CRM_DB?.id || afterPreview.d1_databases?.CRM_DB?.database_id
 report.preserved_names.CRM_DB = afterCrm === DATABASE_ID
-report.wrote = report.preserved_names.CUSTOMER_ACTIVE_KEY_ID === true && PRESERVE.every(name => report.preserved_names[name] === true) && report.preserved_names.CRM_DB === true
+const afterProduction = after.body?.result?.deployment_configs?.production || {}
+const afterProductionNames = Object.keys(afterProduction.env_vars || {}).sort()
+const afterPreviewNames = [...afterNames].filter(name => name !== 'CUSTOMER_ACTIVE_KEY_ID').sort()
+const beforeWithoutNew = beforeNames.filter(name => name !== 'CUSTOMER_ACTIVE_KEY_ID').sort()
+report.preserved_names.other_preview_names = JSON.stringify(afterPreviewNames) === JSON.stringify(beforeWithoutNew)
+report.preserved_names.production_names = JSON.stringify(afterProductionNames) === JSON.stringify(beforeProductionNames)
+const afterProductionCrm = afterProduction.d1_databases?.CRM_DB?.id || afterProduction.d1_databases?.CRM_DB?.database_id
+report.preserved_names.production_crm_unchanged = afterProductionCrm === productionCrm
+report.wrote = report.preserved_names.CUSTOMER_ACTIVE_KEY_ID === true && PRESERVE.every(name => report.preserved_names[name] === true) && report.preserved_names.CRM_DB === true && report.preserved_names.other_preview_names === true && report.preserved_names.production_names === true && report.preserved_names.production_crm_unchanged === true
 report.stop_reason = report.wrote ? 'written' : 'write_did_not_preserve'
 emit(report)
 process.exit(report.wrote ? 0 : 1)
