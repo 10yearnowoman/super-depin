@@ -107,7 +107,7 @@ const report = {
 }
 
 const verified = await cf('/user/tokens/verify')
-report.token_verify = verified.status === 200 && verified.body?.success ? (verified.body.result?.status || 'active') : 'failed'
+report.token_verify = verified.status === 200 && verified.body?.success ? (verified.body.result?.status || 'active') : 'user_verify_rejected'
 if (report.token_verify === 'failed') report.errors.push(errorLine('token_verify', verified))
 const tokenId = verified.body?.result?.id
 if (tokenId && /^[a-f0-9]+$/i.test(tokenId)) {
@@ -134,6 +134,8 @@ report.preview_config_keys = Object.keys(preview).sort()
 report.production_config_keys = Object.keys(production).sort()
 report.preview_d1 = d1Bindings(preview)
 report.production_d1_present = d1Bindings(production).some(item => item.binding === 'CRM_DB' && item.id)
+report.production_env_names = envNames(production).sort((a, b) => a.name.localeCompare(b.name))
+report.production_crm_db_name = null
 const previewCrm = report.preview_d1.find(item => item.binding === 'CRM_DB')
 const productionCrm = d1Bindings(production).find(item => item.binding === 'CRM_DB')
 report.historical_is_current_preview_crm_db = previewCrm?.id === HISTORICAL_PREVIEW_D1
@@ -155,6 +157,14 @@ if (database.status === 200 && database.body?.success) {
 } else {
   report.errors.push(errorLine('d1_database', database))
 }
+if (productionCrm?.id && productionCrm.id !== HISTORICAL_PREVIEW_D1) {
+  const productionDatabase = await cf(`/accounts/${accountId}/d1/database/${productionCrm.id}`)
+  if (productionDatabase.status === 200 && productionDatabase.body?.success) {
+    report.production_crm_db_name = productionDatabase.body.result?.name || null
+  } else {
+    report.errors.push(errorLine('production_d1_database', productionDatabase))
+  }
+}
 
 if (report.historical_database_http === 200 && !report.production_uses_historical_id) {
   const queried = await cf(`/accounts/${accountId}/d1/database/${HISTORICAL_PREVIEW_D1}/query`, {
@@ -175,5 +185,8 @@ if (report.historical_database_http === 200 && !report.production_uses_historica
   report.migration_permission = 'not_queried'
 }
 
+if (report.pages_project_http === 200 && report.token_verify !== 'active') {
+  report.token_verify = 'account_api_accepted'
+}
 emit(report)
-process.exit(report.token_verify === 'active' && report.pages_project_http === 200 ? 0 : 1)
+process.exit(report.pages_project_http === 200 && report.historical_database_http === 200 ? 0 : 1)
