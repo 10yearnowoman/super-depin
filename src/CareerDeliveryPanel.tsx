@@ -33,6 +33,12 @@ type AssessmentRecord = {
     r_code: string
     top_values: string[]
   }
+  career_report?: {
+    version: string
+    source: string
+    sections: Array<{ id: string; title: string; body: string }>
+    occupation_codes: string[]
+  }
 }
 
 const sectionLabels: Record<string, string> = {
@@ -249,6 +255,15 @@ export default function CareerDeliveryPanel({
         <strong>{sectionLabels[section] || section}</strong>
         <div className="delivery-scores">{Object.entries(dimensions).map(([dimension, value]) => <span key={dimension}><b>{dimensionLabels[section]?.[dimension] || dimension}</b><small>{dimension} · {value}</small></span>)}</div>
       </div>)}
+
+      {record.career_report?.sections?.length ? <div className="delivery-report">
+        <h3>八节职业讨论</h3>
+        <p>与测评报告使用同一份文本。职业标题来自 O*NET 31.0，是美国参考，不是中国招聘事实。</p>
+        {record.career_report.sections.map(section => <section key={section.id}>
+          <h4>{section.title}</h4>
+          <p>{section.body}</p>
+        </section>)}
+      </div> : null}
 
       <div className={integrity?.version_matches && integrity.answers_complete && integrity.score_dimensions === 19 ? 'delivery-integrity' : 'delivery-integrity warning'} role="status">
         <strong>{integrity?.version_matches ? '数据状态：版本一致' : '异常：问卷与计分版本不一致'}</strong>

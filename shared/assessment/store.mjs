@@ -1,4 +1,5 @@
 import { INSTRUMENT_VERSION, scoreAssessment } from './scoring.mjs'
+import { buildCareerReport } from '../career-knowledge/report.mjs'
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const QUESTION_IDS = Array.from({ length: 30 }, (_, i) => `R${String(i + 1).padStart(3, '0')}`)
@@ -229,6 +230,7 @@ export async function resolveAssessment(db, cipher, accessCodeSecret, accessCode
     answers: record.answers,
     result: record.result,
     integrity: { answers_complete: true, score_dimensions: 19, version_matches: row.instrument_version === record.result.version },
+    career_report: buildCareerReport({ profile: record.profile, result: record.result }),
   }
 }
 

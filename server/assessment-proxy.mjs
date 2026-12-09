@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { buildCareerReport } from '../shared/career-knowledge/report.mjs'
 
 const ROUTE = '/api/assessment/resolve'
 const AGENT_ACCESS_ROUTE = '/api/preview'
@@ -105,6 +106,7 @@ function projectRecord(payload) {
       score_dimensions: 19,
       version_matches: payload.instrument_version === payload.result.version,
     },
+    career_report: buildCareerReport({ profile, result }),
   }
 }
 

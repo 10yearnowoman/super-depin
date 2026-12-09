@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, StrictInt, ConfigDict
 from typing import Optional, Dict, Literal
 from questions import QS,INDEX,score,SECTION_NAMES,DIM_NAMES
 from reports import generate_bundle
-from agent import create_diagnosis
+from career_report import shared_sections
 
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.getenv('DEPIN_DATA_DIR',str(BASE/'app_data'))).resolve()
@@ -312,11 +312,12 @@ def resolve_assessment(request:Request,body:AssessmentResolve):
             answers=stored_answers(c,row['submission_id'])
             if len(answers)!=len(INDEX):raise HTTPException(500,'测评答案记录不完整')
             record_assessment_audit(c,'resolved',row['submission_id'])
+            profile=json.loads(row['profile_json']);result=json.loads(row['result_json'])
             resolved={'submission_id':row['submission_id'],'student_id':row['student_id'],
-                      'profile':json.loads(row['profile_json']),'instrument_version':row['instrument_version'],
+                      'profile':profile,'instrument_version':row['instrument_version'],
                       'consent_version':row['consent_version'],'consent_at':row['consent_at'],
                       'submitted_at':row['submitted_at'],'answers':answers,
-                      'result':json.loads(row['result_json'])}
+                      'result':result,'career_report':shared_sections(profile,result)}
         else:
             record_assessment_audit(c,'resolve_not_found')
             resolved=None
@@ -454,8 +455,7 @@ def make_reports_for(sid):
         if not r or r['status']!='completed':return
         folder=REPORTS/sid
         result=json.loads(r['result'])
-        diag=create_diagnosis(asdict(r),result)
-        generate_bundle(folder,asdict(r),result,diag)
+        generate_bundle(folder,asdict(r),result,shared_sections(asdict(r),result))
         with db() as c:c.execute("UPDATE students SET report_state='ready',report_error=NULL,updated_at=? WHERE id=?",(now(),sid))
     except Exception as e:
         log.exception('report failed for %s',sid)

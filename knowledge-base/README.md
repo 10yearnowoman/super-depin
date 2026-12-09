@@ -4,7 +4,7 @@
 - 测评专属：[理论与解释](assessment/interpretation.md)、[交付模板](assessment/report.md)、[现行程序计分](../assessment/knowledge/01_计分规则与加权探索优先级.md)。
 - 两个 Agent 共用：[公共知识索引](shared/README.md)、[来源登记](sources.md)。更新一处，不复制两份。
 - 销售专属：既有 agent/knowledge 中的商业流程与产品材料；不进入测评推断。公开仓库不得新增客户个人信息、内部报价、未公开供给及合同。
-- 本次只录入资料，不变更运行时加载白名单。接入前应由开发者按受众选择共享目录；销售不得加载测评专属目录。
+- 公共职业正文只在 `knowledge-base/shared/`。测评加载 `knowledge-base/assessment/` 与 `assessment/knowledge/`，销售白名单仍只含 `agent/` 下的既有文件。销售不得加载测评专属目录，测评不得加载销售话术和定价。
 
 ## 决策
 RIASEC → 工作内容偏好 → 候选方向；Big Five → 行为与工作风格 → 环境偏好；工作价值 → 价值回报 → 路径取舍；专业、技能、经历、现实条件 → 单独核实。以上分类讨论，形成个性化职业规划。不计算综合评分，不以商业供应影响方向选择。
