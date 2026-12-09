@@ -1,0 +1,2 @@
+# O*NET职业参考（S04）
+美国 O*NET 数据库31.0；可查职业名称、任务与技能结构，不等同中国岗位或资格。职业兴趣数据仅供测评理论参考，不作为销售心理推断或职业推荐分。原始数据库由 U.S. Department of Labor, Employment and Training Administration 发布，CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）。结构化选录保留原始编码。中国岗位另用实际JD校正。

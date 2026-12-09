@@ -1,0 +1,201 @@
+onet_soc_code	title
+39-4031.00	Morticians, Undertakers, and Funeral Arrangers
+39-5011.00	Barbers
+39-5012.00	Hairdressers, Hairstylists, and Cosmetologists
+39-5091.00	Makeup Artists, Theatrical and Performance
+39-5092.00	Manicurists and Pedicurists
+39-5093.00	Shampooers
+39-5094.00	Skincare Specialists
+39-6011.00	Baggage Porters and Bellhops
+39-6012.00	Concierges
+39-7011.00	Tour Guides and Escorts
+39-7012.00	Travel Guides
+39-9011.00	Childcare Workers
+39-9011.01	Nannies
+39-9031.00	Exercise Trainers and Group Fitness Instructors
+39-9032.00	Recreation Workers
+39-9041.00	Residential Advisors
+39-9099.00	Personal Care and Service Workers, All Other
+41-1011.00	First-Line Supervisors of Retail Sales Workers
+41-1012.00	First-Line Supervisors of Non-Retail Sales Workers
+41-2011.00	Cashiers
+41-2012.00	Gambling Change Persons and Booth Cashiers
+41-2021.00	Counter and Rental Clerks
+41-2022.00	Parts Salespersons
+41-2031.00	Retail Salespersons
+41-3011.00	Advertising Sales Agents
+41-3021.00	Insurance Sales Agents
+41-3031.00	Securities, Commodities, and Financial Services Sales Agents
+41-3041.00	Travel Agents
+41-3091.00	Sales Representatives of Services, Except Advertising, Insurance, Financial Services, and Travel
+41-4011.00	Sales Representatives, Wholesale and Manufacturing, Technical and Scientific Products
+41-4011.07	Solar Sales Representatives and Assessors
+41-4012.00	Sales Representatives, Wholesale and Manufacturing, Except Technical and Scientific Products
+41-9011.00	Demonstrators and Product Promoters
+41-9012.00	Models
+41-9021.00	Real Estate Brokers
+41-9022.00	Real Estate Sales Agents
+41-9031.00	Sales Engineers
+41-9041.00	Telemarketers
+41-9091.00	Door-to-Door Sales Workers, News and Street Vendors, and Related Workers
+41-9099.00	Sales and Related Workers, All Other
+43-1011.00	First-Line Supervisors of Office and Administrative Support Workers
+43-2011.00	Switchboard Operators, Including Answering Service
+43-2021.00	Telephone Operators
+43-2099.00	Communications Equipment Operators, All Other
+43-3011.00	Bill and Account Collectors
+43-3021.00	Billing and Posting Clerks
+43-3031.00	Bookkeeping, Accounting, and Auditing Clerks
+43-3041.00	Gambling Cage Workers
+43-3051.00	Payroll and Timekeeping Clerks
+43-3061.00	Procurement Clerks
+43-3071.00	Tellers
+43-3099.00	Financial Clerks, All Other
+43-4011.00	Brokerage Clerks
+43-4021.00	Correspondence Clerks
+43-4031.00	Court, Municipal, and License Clerks
+43-4041.00	Credit Authorizers, Checkers, and Clerks
+43-4051.00	Customer Service Representatives
+43-4061.00	Eligibility Interviewers, Government Programs
+43-4071.00	File Clerks
+43-4081.00	Hotel, Motel, and Resort Desk Clerks
+43-4111.00	Interviewers, Except Eligibility and Loan
+43-4121.00	Library Assistants, Clerical
+43-4131.00	Loan Interviewers and Clerks
+43-4141.00	New Accounts Clerks
+43-4151.00	Order Clerks
+43-4161.00	Human Resources Assistants, Except Payroll and Timekeeping
+43-4171.00	Receptionists and Information Clerks
+43-4181.00	Reservation and Transportation Ticket Agents and Travel Clerks
+43-4199.00	Information and Record Clerks, All Other
+43-5011.00	Cargo and Freight Agents
+43-5011.01	Freight Forwarders
+43-5021.00	Couriers and Messengers
+43-5031.00	Public Safety Telecommunicators
+43-5032.00	Dispatchers, Except Police, Fire, and Ambulance
+43-5041.00	Meter Readers, Utilities
+43-5051.00	Postal Service Clerks
+43-5052.00	Postal Service Mail Carriers
+43-5053.00	Postal Service Mail Sorters, Processors, and Processing Machine Operators
+43-5061.00	Production, Planning, and Expediting Clerks
+43-5071.00	Shipping, Receiving, and Inventory Clerks
+43-5111.00	Weighers, Measurers, Checkers, and Samplers, Recordkeeping
+43-6011.00	Executive Secretaries and Executive Administrative Assistants
+43-6012.00	Legal Secretaries and Administrative Assistants
+43-6013.00	Medical Secretaries and Administrative Assistants
+43-6014.00	Secretaries and Administrative Assistants, Except Legal, Medical, and Executive
+43-9021.00	Data Entry Keyers
+43-9022.00	Word Processors and Typists
+43-9031.00	Desktop Publishers
+43-9041.00	Insurance Claims and Policy Processing Clerks
+43-9051.00	Mail Clerks and Mail Machine Operators, Except Postal Service
+43-9061.00	Office Clerks, General
+43-9071.00	Office Machine Operators, Except Computer
+43-9081.00	Proofreaders and Copy Markers
+43-9111.00	Statistical Assistants
+43-9199.00	Office and Administrative Support Workers, All Other
+45-1011.00	First-Line Supervisors of Farming, Fishing, and Forestry Workers
+45-2011.00	Agricultural Inspectors
+45-2021.00	Animal Breeders
+45-2041.00	Graders and Sorters, Agricultural Products
+45-2091.00	Agricultural Equipment Operators
+45-2092.00	Farmworkers and Laborers, Crop, Nursery, and Greenhouse
+45-2093.00	Farmworkers, Farm, Ranch, and Aquacultural Animals
+45-2099.00	Agricultural Workers, All Other
+45-3031.00	Fishing and Hunting Workers
+45-4011.00	Forest and Conservation Workers
+45-4021.00	Fallers
+45-4022.00	Logging Equipment Operators
+45-4023.00	Log Graders and Scalers
+45-4029.00	Logging Workers, All Other
+47-1011.00	First-Line Supervisors of Construction Trades and Extraction Workers
+47-1011.03	Solar Energy Installation Managers
+47-2011.00	Boilermakers
+47-2021.00	Brickmasons and Blockmasons
+47-2022.00	Stonemasons
+47-2031.00	Carpenters
+47-2041.00	Carpet Installers
+47-2042.00	Floor Layers, Except Carpet, Wood, and Hard Tiles
+47-2043.00	Floor Sanders and Finishers
+47-2044.00	Tile and Stone Setters
+47-2051.00	Cement Masons and Concrete Finishers
+47-2053.00	Terrazzo Workers and Finishers
+47-2061.00	Construction Laborers
+47-2071.00	Paving, Surfacing, and Tamping Equipment Operators
+47-2072.00	Pile Driver Operators
+47-2073.00	Operating Engineers and Other Construction Equipment Operators
+47-2081.00	Drywall and Ceiling Tile Installers
+47-2082.00	Tapers
+47-2111.00	Electricians
+47-2121.00	Glaziers
+47-2131.00	Insulation Workers, Floor, Ceiling, and Wall
+47-2132.00	Insulation Workers, Mechanical
+47-2141.00	Painters, Construction and Maintenance
+47-2142.00	Paperhangers
+47-2151.00	Pipelayers
+47-2152.00	Plumbers, Pipefitters, and Steamfitters
+47-2152.04	Solar Thermal Installers and Technicians
+47-2161.00	Plasterers and Stucco Masons
+47-2171.00	Reinforcing Iron and Rebar Workers
+47-2181.00	Roofers
+47-2211.00	Sheet Metal Workers
+47-2221.00	Structural Iron and Steel Workers
+47-2231.00	Solar Photovoltaic Installers
+47-3011.00	Helpers--Brickmasons, Blockmasons, Stonemasons, and Tile and Marble Setters
+47-3012.00	Helpers--Carpenters
+47-3013.00	Helpers--Electricians
+47-3014.00	Helpers--Painters, Paperhangers, Plasterers, and Stucco Masons
+47-3015.00	Helpers--Pipelayers, Plumbers, Pipefitters, and Steamfitters
+47-3016.00	Helpers--Roofers
+47-3019.00	Helpers, Construction Trades, All Other
+47-4011.00	Construction and Building Inspectors
+47-4011.01	Energy Auditors
+47-4021.00	Elevator and Escalator Installers and Repairers
+47-4031.00	Fence Erectors
+47-4041.00	Hazardous Materials Removal Workers
+47-4051.00	Highway Maintenance Workers
+47-4061.00	Rail-Track Laying and Maintenance Equipment Operators
+47-4071.00	Septic Tank Servicers and Sewer Pipe Cleaners
+47-4091.00	Segmental Pavers
+47-4099.00	Construction and Related Workers, All Other
+47-4099.03	Weatherization Installers and Technicians
+47-5011.00	Derrick Operators, Oil and Gas
+47-5012.00	Rotary Drill Operators, Oil and Gas
+47-5013.00	Service Unit Operators, Oil and Gas
+47-5022.00	Excavating and Loading Machine and Dragline Operators, Surface Mining
+47-5023.00	Earth Drillers, Except Oil and Gas
+47-5032.00	Explosives Workers, Ordnance Handling Experts, and Blasters
+47-5041.00	Continuous Mining Machine Operators
+47-5043.00	Roof Bolters, Mining
+47-5044.00	Loading and Moving Machine Operators, Underground Mining
+47-5049.00	Underground Mining Machine Operators, All Other
+47-5051.00	Rock Splitters, Quarry
+47-5071.00	Roustabouts, Oil and Gas
+47-5081.00	Helpers--Extraction Workers
+47-5099.00	Extraction Workers, All Other
+49-1011.00	First-Line Supervisors of Mechanics, Installers, and Repairers
+49-2011.00	Computer, Automated Teller, and Office Machine Repairers
+49-2021.00	Radio, Cellular, and Tower Equipment Installers and Repairers
+49-2022.00	Telecommunications Equipment Installers and Repairers, Except Line Installers
+49-2091.00	Avionics Technicians
+49-2092.00	Electric Motor, Power Tool, and Related Repairers
+49-2093.00	Electrical and Electronics Installers and Repairers, Transportation Equipment
+49-2094.00	Electrical and Electronics Repairers, Commercial and Industrial Equipment
+49-2095.00	Electrical and Electronics Repairers, Powerhouse, Substation, and Relay
+49-2096.00	Electronic Equipment Installers and Repairers, Motor Vehicles
+49-2097.00	Audiovisual Equipment Installers and Repairers
+49-2098.00	Security and Fire Alarm Systems Installers
+49-3011.00	Aircraft Mechanics and Service Technicians
+49-3021.00	Automotive Body and Related Repairers
+49-3022.00	Automotive Glass Installers and Repairers
+49-3023.00	Automotive Service Technicians and Mechanics
+49-3031.00	Bus and Truck Mechanics and Diesel Engine Specialists
+49-3041.00	Farm Equipment Mechanics and Service Technicians
+49-3042.00	Mobile Heavy Equipment Mechanics, Except Engines
+49-3043.00	Rail Car Repairers
+49-3051.00	Motorboat Mechanics and Service Technicians
+49-3052.00	Motorcycle Mechanics
+49-3053.00	Outdoor Power Equipment and Other Small Engine Mechanics
+49-3091.00	Bicycle Repairers
+49-3092.00	Recreational Vehicle Service Technicians
+49-3093.00	Tire Repairers and Changers
