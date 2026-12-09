@@ -124,3 +124,65 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler pages deploy dist --project-name super-depin --branch "preview-${GITHUB_SHA}" --commit-dirty=true
+
+  publish-confirmed-production:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, 'Publish the confirmed Production database commit')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the confirmed commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 82f99a3e7dc38313a2c4b19b75f1c519aca51517
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Confirm Production still uses its own database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REQUIRE_WRANGLER_MATCH: '1'
+        run: node scripts/read-production-target.mjs
+
+      - name: Build the confirmed commit
+        run: |
+          export GITHUB_SHA=82f99a3e7dc38313a2c4b19b75f1c519aca51517
+          npm install --ignore-scripts
+          npm run build
+          npm run check:deploy
+          npm run check:pages-functions
+
+      - name: Publish the confirmed commit to Production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.172.1 pages deploy dist --project-name super-depin --branch main --commit-hash 82f99a3e7dc38313a2c4b19b75f1c519aca51517 --commit-dirty=true
+
+      - name: Confirm the published database and health
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REQUIRE_WRANGLER_MATCH: '1'
+        run: |
+          node scripts/read-production-target.mjs
+          python3 - << 'PY'
+          import json, time, urllib.request
+          url = "https://super-depin.pages.dev/api/health"
+          ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          expected = "82f99a3e7dc38313a2c4b19b75f1c519aca51517"
+          last = None
+          for _ in range(24):
+              req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  last = json.loads(resp.read().decode())
+              if last.get("build_commit") == expected:
+                  print(json.dumps({"health_http": 200, "build_commit": last.get("build_commit"), "build_source": last.get("build_source"), "model_call_made": last.get("model_call_made")}))
+                  raise SystemExit(0)
+              time.sleep(10)
+          print(json.dumps({"health_http": 200, "build_commit": None if not last else last.get("build_commit"), "build_source": None if not last else last.get("build_source")}))
+          raise SystemExit(1)
+          PY
