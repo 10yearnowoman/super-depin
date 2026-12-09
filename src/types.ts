@@ -18,6 +18,14 @@ export type FormState = {
   concern: string
   duration: string
   focus: string
+  school?: string
+  major?: string
+  grade?: string
+  city?: string
+  direction?: string
+  experience?: string
+  question?: string
+  scores?: Record<string, Record<string, number>>
 }
 
 export type Analysis = {
@@ -45,6 +53,9 @@ export type Result = {
   facts_used: string[]
   uncertain_items: string[]
   demo_mode: boolean
+  probe_log?: unknown
+  quality_review?: unknown
+  execution_path?: string
   model_call_made?: boolean
   model_error?: string
   catalog_status?: string

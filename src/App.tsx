@@ -113,7 +113,7 @@ function App() {
   return <div className="shell">
     <header className="topbar"><div><div className="eyebrow">{import.meta.env.DEV ? 'LOCAL ACCEPTANCE · AGENT 1.3' : 'DEPIN CAREER AGENT · 1.3'}</div><h1>求职老师工作台</h1><p className="subtitle">按已审核的企业规范生成学生沟通内容</p></div><div className="status"><span className="status-dot" />{import.meta.env.DEV ? '本地运行' : 'Cloudflare Pages'}<br /><small>Agent不留存查询记录</small></div></header>
     <nav className="mode-tabs" aria-label="任务选择">
-      {([['student_reply', '回复学生'], ['product_consultation', '产品咨询'], ['career_script', '职业规划逐字稿']] as Array<[TaskMode, string]>).map(([key, label]) => <button key={key} className={!assessmentView && mode === key ? 'mode-tab active' : 'mode-tab'} onClick={() => chooseMode(key)}>{label}<small>{key === 'student_reply' ? '聊天回复' : key === 'product_consultation' ? '价格与流程' : '约30分钟'}</small></button>)}
+      {([['student_reply', '回复学生'], ['product_consultation', '产品咨询'], ['career_script', '职业规划逐字稿']] as Array<[TaskMode, string]>).map(([key, label]) => <button key={key} className={!assessmentView && mode === key ? 'mode-tab active' : 'mode-tab'} onClick={() => chooseMode(key)}>{label}<small>{key === 'student_reply' ? '聊天回复' : key === 'product_consultation' ? '价格与流程' : '30或25分钟'}</small></button>)}
       <button className={assessmentView ? 'mode-tab active' : 'mode-tab'} onClick={() => { setAssessmentView(true); setError(''); setNotice('') }}>299职业规划交付<small>测评档案查询</small></button>
       <a className="mode-tab matcher-link" href="/wecom/sidebar" title="企业微信客户工作台">企微客户工作台<small>员工身份登录</small></a>
     </nav>
@@ -138,7 +138,7 @@ function App() {
           <TextArea label="意向行业和岗位" value={form.goal} onChange={(v) => update('goal', v)} placeholder="填写学生已表达的行业、岗位、地区和时间目标；未知信息留空" />
           <TextArea label="学生当前困惑" value={form.concern} onChange={(v) => update('concern', v)} placeholder="学生最希望这次沟通解决什么" />
           <TextArea label="顾问人工观察与专业判断" value={form.teacherNotes} onChange={(v) => update('teacherNotes', v)} placeholder="选填：补充已核实的观察；没有依据的经历、要求和岗位信息不要推断" />
-          <div className="grid two"><label className="field"><span>目标沟通时长</span><select value={form.duration} onChange={(e) => update('duration', e.target.value)}><option value="30">30 分钟</option><option value="20">20 分钟（仍按核心结构压缩）</option></select></label></div>
+          <div className="grid two"><label className="field"><span>目标沟通时长</span><select value={form.duration} onChange={(e) => update('duration', e.target.value)}><option value="30">30 分钟</option><option value="25">25 分钟</option></select></label></div>
           <TextArea label="测评摘要与顾问关注点" value={form.focus} onChange={(v) => update('focus', v)} placeholder="选填。测评只用于探索沟通，不是能力、岗位适配度或百分位结论" />
           {mode === 'career_script' && <p className="career-boundary">本模式全程零销售。测评分仅作沟通假设，需结合简历和已核实经历判断；不推断招聘门槛、企业要求或未经验证的排名。</p>}
         </>}

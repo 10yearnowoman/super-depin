@@ -11,6 +11,11 @@ export const assessmentFiles = [
   'assessment/knowledge/02_量表依据与证据边界.md',
   'assessment/knowledge/03_解读流程与报告规则.md',
   'assessment/knowledge/04_岗位证据库规则.md',
+  'knowledge-base/assessment/counselor-prompt/career-counselor.md',
+  'knowledge-base/assessment/dialogue-strategy/behaviors.md',
+  'knowledge-base/assessment/probe-strategy/probes.md',
+  'knowledge-base/assessment/counseling-reasoning/taxonomy.md',
+  'knowledge-base/assessment/quality-evaluation/rubric.md',
 ]
 
 const blocked = /agent\/(?:knowledge|system|examples)\/|pricing|products\.md|_local_inputs|private-job/i

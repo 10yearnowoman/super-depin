@@ -90,9 +90,13 @@ describe('shared career report', () => {
     expect(assessment.files.join('\n')).not.toContain('agent/knowledge/pricing.md')
     const career = await loadKnowledge('career_script')
     expect(career.files).not.toContain('agent/knowledge/pricing.md')
+    expect(career.files).not.toContain('agent/knowledge/career_direction.md')
     expect(career.files).not.toContain('agent/system/rules.md')
+    expect(career.files).toContain('knowledge-base/assessment/counselor-prompt/career-counselor.md')
     expect(career.text).not.toMatch(/24800|32800|99 元/)
-    expect(career.text).not.toContain('knowledge-base/assessment/')
+    expect(career.text).toContain('开场与学生情况分析')
+    expect(career.text).not.toContain('方向可行性 = 学生偏好')
+    expect(sample.probe_log?.some(item => item.name === '职业')).toBe(true)
   })
 
   it('uses the same sections from the Python report entry', () => {

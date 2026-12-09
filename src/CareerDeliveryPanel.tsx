@@ -8,6 +8,14 @@ export type AssessmentCareerContext = {
   goal: string
   concern: string
   focus: string
+  school: string
+  major: string
+  grade: string
+  city: string
+  direction: string
+  experience: string
+  question: string
+  scores: Record<string, Record<string, number>>
 }
 
 type AssessmentRecord = {
@@ -38,6 +46,8 @@ type AssessmentRecord = {
     source: string
     sections: Array<{ id: string; title: string; body: string }>
     occupation_codes: string[]
+    probe_log?: Array<{ name: string; status: string; duration_ms: number; records?: Array<{ id: string; source?: string; title?: string }>; gaps?: string[] }>
+    probe_decision?: string
   }
 }
 
@@ -77,7 +87,16 @@ export function buildCareerContext(record: AssessmentRecord): AssessmentCareerCo
       `霍兰德前三代码：${record.result.r_code}（仅兴趣探索，不作岗位匹配结论）`,
       `价值观前三维：${record.result.top_values.map(key => dimensionLabels.VALUES[key] || key).join('、')}`,
       scoreSummary,
+      '职业知识以生成时重新运行的探头记录为准。记录里没有的职业保持未检索到。',
     ].join('\n'),
+    school: profile.school,
+    major: profile.major,
+    grade: profile.grade,
+    city: profile.city || '',
+    direction: profile.direction || '',
+    experience: profile.experience || '',
+    question: profile.question || '',
+    scores: record.result.scores,
   }
 }
 
@@ -256,6 +275,10 @@ export default function CareerDeliveryPanel({
         <div className="delivery-scores">{Object.entries(dimensions).map(([dimension, value]) => <span key={dimension}><b>{dimensionLabels[section]?.[dimension] || dimension}</b><small>{dimension} · {value}</small></span>)}</div>
       </div>)}
 
+      {record.career_report?.probe_log?.length ? <details className="delivery-probes">
+        <summary>探头运行记录（顾问可见，不进入学生报告）</summary>
+        <ul>{record.career_report.probe_log.map(probe => <li key={probe.name}>{probe.name} · {probe.status} · {probe.duration_ms} ms · {(probe.records || []).map(item => item.id).slice(0, 4).join('、') || '无记录'}{probe.gaps?.length ? ` · ${probe.gaps.join('、')}` : ''}</li>)}</ul>
+      </details> : null}
       {record.career_report?.sections?.length ? <div className="delivery-report">
         <h3>八节职业讨论</h3>
         <p>与测评报告使用同一份文本。职业标题来自 O*NET 31.0，是美国参考，不是中国招聘事实。</p>

@@ -37,4 +37,7 @@ def shared_sections(student, result):
     )
     if completed.returncode != 0:
         raise RuntimeError((completed.stderr or 'career report failed').strip()[:500])
-    return json.loads(completed.stdout)
+    report = json.loads(completed.stdout)
+    report.pop('probe_log', None)
+    report.pop('probe_decision', None)
+    return report

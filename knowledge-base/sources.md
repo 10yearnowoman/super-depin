@@ -12,5 +12,9 @@
 | S08 | 用户提供职业猫40题规则 | 仅辨析不同版本，不复制题目或专有计分 |
 | S09 | 得聘现有交付样本及内部业务材料 | 仅抽象方法，未公开原文，不作为行业证据 |
 | S10 | 仓库104题及计分实现 | 以实际代码为准 |
+| S11 | [CareerNet v1.1](https://github.com/RenaissancePhilanthropy/careernet-data)，CC BY 4.0 | 筛选、结构归纳和中文改编。保留原编号、划分、质量、推理标签、来源和修改说明。不导入正文、身份、位置、薪资和就业人数 |
+| S12 | [CounselTraj](https://github.com/UEC-InabaLab/CounselTraj) | 使用对话行为、推进策略和「不适用不判不合格」。PsyDTCorpus 衍生发言不导入，只保留行为计数。SmileChat、CPsyCounD、KokoroChat 正文不导入 |
+| S13 | [DualEngine-CareerAgent](https://github.com/PENG-JY/DualEngine-CareerAgent)，MIT，Copyright (c) 2025 gu-dsan6725 | 只借鉴先决定检索再引用编号的控制方式。不移植加权、综合评分和百分比 |
+| S14 | [resume-agent-prompts](https://github.com/HireTechUpUp/resume-agent-prompts)，MIT，Copyright (c) 2025 UPCV | 本地化咨询表达。保留许可声明，不使用原品牌和人设名 |
 
 O*NET 31.0 文本包已按官方地址下载并导入卡片；压缩包本身不入库。其他原始 PDF 仍留在资料库，不在本仓库。卡片不包含未提供的字段。

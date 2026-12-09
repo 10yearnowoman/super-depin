@@ -17,7 +17,9 @@ describe('provider and whitelist', () => {
     } finally {
       globalThis.fetch = originalFetch
     }
-    expect(JSON.parse(request.messages[1].content).form).toEqual(form)
+    const user = JSON.parse(request.messages[1].content)
+    expect(user.form).toEqual(form)
+    expect(user.probe_log.some(item => item.name === '职业' && item.status !== 'skipped')).toBe(true)
     expect(request.messages[0].content).toContain('全程零销售')
     expect(request.messages[0].content).toContain('未经验证的百分位')
     expect(request.messages[0].content).toContain('未知经历、招聘要求、企业岗位和结果不得补造')
@@ -37,6 +39,9 @@ describe('provider and whitelist', () => {
     const result = await provider.generate({ mode: 'career_script', form: { basicSituation: '海外硕士应届', goal: '内容运营', duration: '30' }, action: 'reanalyze' })
     expect(result.recommended_reply).not.toMatch(/24800|26800|32800|55800|购买|报价|促签/)
     expect(result.internal_analysis.risk_flags.join('')).toContain('零销售')
+    expect(result.execution_path).toBe('no_api_key_deterministic')
+    expect(result.probe_log.some(item => item.duration_ms >= 0)).toBe(true)
+    expect(result.quality_review.generator_self_score).toBeNull()
   })
 
   it('keeps everyday student replies out of product sales', async () => {

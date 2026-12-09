@@ -28,7 +28,39 @@ function cleanForm(value: unknown): Record<string, unknown> {
     concern: textField(form.concern, 10_000, '当前困惑'),
     duration: textField(form.duration, 20, '沟通时长'),
     focus: textField(form.focus, 5_000, '分析重点'),
+    school: textField(form.school, 200, '学校'),
+    major: textField(form.major, 200, '专业'),
+    grade: textField(form.grade, 80, '年级'),
+    city: textField(form.city, 80, '城市'),
+    direction: textField(form.direction, 500, '意向方向'),
+    experience: textField(form.experience, 4_000, '经历'),
+    question: textField(form.question, 2_000, '关注问题'),
+    scores: cleanScores(form.scores),
   }
+}
+
+const SCORE_KEYS = {
+  RIASEC: ['R', 'I', 'A', 'S', 'E', 'C'],
+  BIG5: ['E', 'A', 'C', 'N', 'O'],
+  VALUES: ['TF', 'GM', 'AU', 'SE', 'EC', 'SV', 'CH', 'LS'],
+}
+
+function cleanScores(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const source = value as Record<string, unknown>
+  const scores: Record<string, Record<string, number>> = {}
+  for (const [section, keys] of Object.entries(SCORE_KEYS)) {
+    const row = source[section]
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return undefined
+    const record = row as Record<string, unknown>
+    scores[section] = {}
+    for (const key of keys) {
+      const score = record[key]
+      if (typeof score !== 'number' || !Number.isFinite(score)) return undefined
+      scores[section][key] = score
+    }
+  }
+  return scores
 }
 
 export const onRequest: PagesFunction = async (context) => {

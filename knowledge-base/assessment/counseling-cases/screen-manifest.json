@@ -1,0 +1,66 @@
+{
+  "source": "CareerNet v1.1",
+  "source_uri": "https://github.com/RenaissancePhilanthropy/careernet-data",
+  "source_commit": "907829bfaf71e281c0ec7e83ac8b94fa214a1639",
+  "license": "CC BY 4.0",
+  "license_uri": "https://creativecommons.org/licenses/by/4.0/",
+  "identity_and_body_fields_excluded": [
+    "answerer_id",
+    "answerer_location",
+    "asker_author_id",
+    "asker_location",
+    "answer_body",
+    "question_body",
+    "question_title"
+  ],
+  "answer_bodies_imported": false,
+  "wage_and_employment_tables_imported": false,
+  "original_rows_copied": 0,
+  "adapted_rows": 75,
+  "sampling": "每个领域、每种决策类型最多 3 条 Train 和 1 条 Test；质量三项均不低于 3；按 answer_id 升序取前面的记录。",
+  "domains": {
+    "general": {
+      "rows": 7984,
+      "audit_priority": 5036,
+      "audit_priority_quality_ge3": 3100,
+      "decision:skill": 771,
+      "decision:career_choice": 1244,
+      "decision:compare": 329,
+      "decision:exploration": 528,
+      "decision:path": 476,
+      "decision:constraint": 119,
+      "decision:career_change": 3
+    },
+    "health": {
+      "rows": 4069,
+      "audit_priority": 2694,
+      "audit_priority_quality_ge3": 1856,
+      "decision:skill": 301,
+      "decision:exploration": 616,
+      "decision:compare": 289,
+      "decision:path": 328,
+      "decision:career_choice": 444,
+      "decision:constraint": 99
+    },
+    "technology": {
+      "rows": 4077,
+      "audit_priority": 2853,
+      "audit_priority_quality_ge3": 2043,
+      "decision:skill": 648,
+      "decision:exploration": 496,
+      "decision:compare": 371,
+      "decision:constraint": 90,
+      "decision:career_choice": 410,
+      "decision:path": 309
+    }
+  },
+  "decisions": {
+    "career_choice": 12,
+    "skill": 12,
+    "path": 12,
+    "compare": 12,
+    "exploration": 12,
+    "constraint": 12,
+    "career_change": 3
+  }
+}

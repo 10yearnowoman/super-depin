@@ -9,9 +9,11 @@ const fixed = filesFor('product_consultation').filter(file => file.startsWith('a
 const forbidden = [/migration[\\/]/i, /INTERNAL_RESTRICTED_KNOWLEDGE/i, /MIGRATION_REPORT/i, /SECOND_STAGE_REVIEW/i, /deprecated_facts/i, /DeepSeek API Key/i, /DEEPSEEK_API_KEY\\s*=[^\\s#]/i]
 const pii = [/(?<!\d)1[3-9]\d{9}(?!\d)/, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, /wxid_[A-Za-z0-9_-]+/]
 
+const salesFiles = new Set([...filesFor('student_reply'), ...filesFor('product_consultation')])
 const files = {}
 for (const file of [...new Set([...filesFor('student_reply'), ...filesFor('product_consultation'), ...filesFor('career_script')])]) {
-  if (!file.startsWith('agent/system/') && !file.startsWith('agent/knowledge/') && !file.startsWith('agent/examples/')) throw new Error(`运行时白名单路径非法：${file}`)
+  const careerAssessment = !salesFiles.has(file) && file.startsWith('knowledge-base/assessment/') && file.endsWith('.md')
+  if (!file.startsWith('agent/system/') && !file.startsWith('agent/knowledge/') && !file.startsWith('agent/examples/') && !careerAssessment) throw new Error(`运行时白名单路径非法：${file}`)
   const text = await fs.readFile(path.join(root, file), 'utf8')
   if (forbidden.some((pattern) => pattern.test(text)) || pii.some((pattern) => pattern.test(text))) throw new Error(`运行时知识包含禁止内容：${file}`)
   files[file] = text

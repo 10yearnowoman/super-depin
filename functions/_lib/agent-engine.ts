@@ -1,4 +1,6 @@
 import type { Env } from '../types'
+import { deliverCareer, profileFromForm, runProbes } from '../../shared/career-knowledge/deliver.mjs'
+import { evaluateDelivery } from '../../shared/career-knowledge/quality.mjs'
 import { normalizeResult, type AgentAction, type AgentMode } from './schema'
 
 type Form = Record<string, unknown>
@@ -119,8 +121,10 @@ function mockProduct(form: Form) {
   return { task_mode: 'product_consultation', internal_analysis: { student_type: '产品咨询者', current_stage: form.explicitPriceFollowup ? '再次明确询价' : '首次产品咨询', core_need: `确认${product}是否适配及其真实交付`, missing_information: form.background ? [] : ['学校、专业、年级/毕业时间、经历和目标'], risk_flags: manual ? ['具体价格或项目需要人工核验'] : [], reply_goal: '说明真实价格、边界和下一步', manual_review_required: manual, manual_review_reason: manual ? '当前价格或项目交付不能由 Agent 最终确认' : '', product_fit: form.background ? '可基于已提供背景做初步适配判断，最终以项目/企业审核为准' : '当前信息不足，暂不能确认适配度', quote_status: manual ? '不能直接最终报价，必须人工核验' : '可以说明公开价格，同时核对交付与限制', service_scope: scopes[product] ?? '待人工核验', key_limits: ['不保证录取、Offer、入职、证明、推荐信或背调'] }, recommended_reply: reply, facts_used: [`产品：${product}`, `公开价格：${prices[product] ?? '待确认'}`, `服务范围：${scopes[product] ?? '待人工核验'}`], uncertain_items: manual ? ['具体报价/项目交付范围'] : [] }
 }
 
-function mockCareer(form: Form) {
-  return { task_mode: 'career_script', internal_analysis: { student_type: '职业规划初诊对象', current_stage: '30 分钟逐字稿生成', core_need: form.concern || '明确方向、证据缺口和行动顺序', missing_information: [!form.basicSituation && '学生基本情况', !form.goal && '目标岗位/地区/时间', !form.resumeText && '简历文字'].filter(Boolean), risk_flags: ['本模式零销售，结尾不得连接任何公司产品'], reply_goal: '完成方向诊断、行动计划和自我验证', manual_review_required: false, manual_review_reason: '' }, recommended_reply: `【0—2 分钟｜照读】您好，今天我们用大约 ${form.duration || '30'} 分钟，把您的目标、现有证据和下一步行动收清楚。\n\n【2—8 分钟｜核实】我先确认几个会改变判断的问题：您最想争取的方向是什么，预计在哪个时间窗口投递，目前最能证明个人能力的经历有哪些？\n\n【8—12 分钟｜诊断】结合目前信息，先把问题分成方向、材料证据和执行节奏三类，我们逐一排优先级。\n\n【12—18 分钟｜方向】主方向先选择证据最强、最容易形成投递闭环的一项；备选方向需要说明还缺什么证据，暂不把多个方向平均用力。\n\n【18—23 分钟｜短板】请把经历写成“问题—动作—结果—个人贡献”，数据补齐平台、周期、基数和证据；没有成品作品时，先整理可脱敏的过程材料。\n\n【23—28 分钟｜行动】今天完成方向排序，三天内完成主版本材料，七天内做一轮小规模验证，记录投递、沟通和追问反馈。必要时可以客观补充真实实习、科研、项目或技能证据，但先以真实目标和可完成的行动为准。\n\n【28—30 分钟｜总结】最后我确认一下：您的第一步是什么？请您按优先级执行，并记录一周后的真实反馈，再决定是否调整方向、岗位层级或证据准备。`, facts_used: [String(form.basicSituation || '学生基本情况待补充'), '职业规划模式：零销售'], uncertain_items: [] }
+function withProbe(raw: Record<string, unknown>, mode: AgentMode) {
+  const result = normalizeResult(raw, mode)
+  if (mode !== 'career_script') return result
+  return { ...result, probe_log: raw.probe_log, quality_review: raw.quality_review, execution_path: raw.execution_path }
 }
 
 export async function generateAgent(mode: AgentMode, form: Form, action: AgentAction, snapshot: unknown, env: Env, knowledgeText: string): Promise<{ result: Record<string, unknown>; demoMode: boolean }> {
@@ -128,15 +132,17 @@ export async function generateAgent(mode: AgentMode, form: Form, action: AgentAc
   const model = modelFor(env)
   const apiKey = apiKeyFor(env)
   if (!apiKey) {
-    const raw = mode === 'career_script' ? mockCareer(form) : mode === 'product_consultation' ? mockProduct(form) : mockStudent(form)
-    return { result: normalizeResult(raw, mode), demoMode: true }
+    const raw = mode === 'career_script' ? deliverCareer(form) : mode === 'product_consultation' ? mockProduct(form) : mockStudent(form)
+    return { result: withProbe(raw, mode), demoMode: true }
   }
   const baseUrl = baseUrlFor(env)
-  const prompt = `你是本地求职老师工作台的结构化输出引擎。任务模式：${mode}。严格遵守以下公开知识，只输出一个 JSON 对象，不输出 Markdown 代码围栏。JSON 必须包含以下字段：{"task_mode":"${mode}","internal_analysis":{"student_type":"字符串","current_stage":"字符串","core_need":"字符串","missing_information":["字符串"],"risk_flags":["字符串"],"reply_goal":"字符串","manual_review_required":true,"manual_review_reason":"字符串","product_fit":"字符串","quote_status":"字符串","service_scope":"字符串","key_limits":["字符串"]},"recommended_reply":"字符串","facts_used":["字符串"],"uncertain_items":["字符串"]}。必须提供 internal_analysis 对象和 recommended_reply 字符串；数组没有内容时返回空数组。不得编造学生经历、企业内部信息、录取概率或保证；不得在职业规划逐字稿中销售。\n${knowledgeText}`
+  const careerBoundary = mode === 'career_script' ? '职业名称只能来自用户消息中的 probe_log。状态为 not_found、error 或 skipped 时不得补写该探头没有返回的职业。不得把检索顺序写成适合程度或总分。' : ''
+  const prompt = `你是本地求职老师工作台的结构化输出引擎。任务模式：${mode}。严格遵守以下公开知识，只输出一个 JSON 对象，不输出 Markdown 代码围栏。JSON 必须包含以下字段：{"task_mode":"${mode}","internal_analysis":{"student_type":"字符串","current_stage":"字符串","core_need":"字符串","missing_information":["字符串"],"risk_flags":["字符串"],"reply_goal":"字符串","manual_review_required":true,"manual_review_reason":"字符串","product_fit":"字符串","quote_status":"字符串","service_scope":"字符串","key_limits":["字符串"]},"recommended_reply":"字符串","facts_used":["字符串"],"uncertain_items":["字符串"]}。必须提供 internal_analysis 对象和 recommended_reply 字符串；数组没有内容时返回空数组。不得编造学生经历、企业内部信息、录取概率或保证；不得在职业规划逐字稿中销售。${careerBoundary}\n${knowledgeText}`
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 20_000)
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model, temperature: 0.2, stream: false, thinking: { type: 'disabled' }, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ form, snapshot: action === 'reanalyze' ? undefined : snapshot }) }] }), signal: controller.signal })
+    const probe = mode === 'career_script' ? runProbes(profileFromForm(form)) : null
+    const response = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model, temperature: 0.2, stream: false, thinking: { type: 'disabled' }, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ form, probe_log: probe?.logs, snapshot: action === 'reanalyze' ? undefined : snapshot }) }] }), signal: controller.signal })
     if (!response.ok) throw upstreamError(response.status, await readProviderErrorCode(response))
     let data: { choices?: Array<{ message?: { content?: unknown } }> }
     try {
@@ -148,7 +154,10 @@ export async function generateAgent(mode: AgentMode, form: Form, action: AgentAc
     if (typeof content !== 'string' || !content.trim()) throw invalidResponse('missing_content')
     const parsed = parseModelJson(content)
     try {
-      return { result: normalizeResult(parsed, mode), demoMode: false }
+      const normalized = normalizeResult(parsed, mode)
+      if (!probe) return { result: normalized, demoMode: false }
+      const profile = profileFromForm(form)
+      return { result: { ...normalized, probe_log: probe.logs, quality_review: evaluateDelivery(String(normalized.recommended_reply), probe, profile), execution_path: 'deepseek' }, demoMode: false }
     } catch {
       throw invalidResponse('schema_mismatch')
     }

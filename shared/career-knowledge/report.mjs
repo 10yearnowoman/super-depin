@@ -1,4 +1,5 @@
 import { retrieveCareer } from './retrieve.mjs'
+import { runProbes } from './probes.mjs'
 
 const RIASEC_ORDER = ['R', 'I', 'A', 'S', 'E', 'C']
 const BIG5_ORDER = ['E', 'A', 'C', 'N', 'O']
@@ -121,6 +122,9 @@ export function buildCareerReport(input) {
       for (const card of group.occupations) directionParts.push(occupationSentence(card))
     }
   }
+  if (retrieval.missed_fields?.length) {
+    directionParts.push(`未命中字段：${retrieval.missed_fields.map(fieldLabel).join('、')}。状态是未检索到。`)
+  }
   directionParts.push(`兴趣上更需要讨论的活动是${interestLeaders.map(key => `${RIASEC[key]}（${RIASEC_ACTIVITY[key]}）`).join('、')}。`)
   directionParts.push(`价值上更需要讨论的条件是${valueLeaders.map(key => VALUES[key]).join('、')}。`)
   directionParts.push('若检索到的职业标题和这些活动或条件不是同一件事，两件事并列写出，不用一个分数取消另一个。')
@@ -149,6 +153,14 @@ export function buildCareerReport(input) {
     { id: 'path', title: '发展路径', body: path },
     { id: 'actions', title: '分阶段行动', body: action },
   ]
+  const probe = runProbes({
+    major: profile.major || '',
+    direction: profile.direction || '',
+    experience: profile.experience || '',
+    question: profile.question || '',
+    city: profile.city || '',
+    goal: profile.direction || '',
+  })
   const packed = JSON.stringify(sections)
   if (packed.includes('24800') || packed.includes('32800') || packed.includes('99 元') || packed.includes('综合分') || packed.includes('匹配度')) {
     throw new Error('career_report_forbidden_content')
@@ -158,5 +170,7 @@ export function buildCareerReport(input) {
     source: 'O*NET 31.0 Database by the U.S. Department of Labor, Employment and Training Administration. Used under CC BY 4.0. O*NET® is a trademark of USDOL/ETA.',
     sections,
     occupation_codes: [...new Set(pathCards.map(card => card.code))],
+    probe_log: probe.logs,
+    probe_decision: probe.decision,
   }
 }
