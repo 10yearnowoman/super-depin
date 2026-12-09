@@ -1,0 +1,17 @@
+# Cloudflare Pages project `super-depin`.
+# This file records how a Git commit becomes a Pages build. It does not deploy.
+# Preview and Production keep their existing databases. Secret values stay in
+# the Cloudflare dashboard. Do not put them in this file.
+name = "super-depin"
+compatibility_date = "2026-12-07"
+pages_build_output_dir = "dist"
+
+[[env.preview.d1_databases]]
+binding = "CRM_DB"
+database_name = "super-depin-assessment-preview"
+database_id = "4f97914f-60cb-4e48-bec7-a5776f9852b7"
+
+[[env.production.d1_databases]]
+binding = "CRM_DB"
+database_name = "super-depin-assessment-production"
+database_id = "c208c7df-2a91-49a8-a12f-67db31382de9"

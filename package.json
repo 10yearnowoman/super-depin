@@ -4,13 +4,15 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/build-question-bank.mjs && node scripts/sync-assessment-page.mjs",
     "dev": "concurrently -k \"node server/index.mjs\" \"vite\"",
     "dev:api": "node server/index.mjs",
     "dev:web": "vite",
     "build:runtime": "node scripts/build-runtime-knowledge.mjs",
-    "build": "node scripts/build-runtime-knowledge.mjs && tsc -b && vite build",
-    "test": "node scripts/build-runtime-knowledge.mjs && vitest run",
+    "build": "node scripts/build-runtime-knowledge.mjs && node scripts/build-question-bank.mjs && node scripts/sync-assessment-page.mjs && tsc -b && vite build",
+    "test": "node scripts/build-runtime-knowledge.mjs && node scripts/build-question-bank.mjs && vitest run --exclude assessment/student-source/student-ui.test.mjs && node --test assessment/student-source/student-ui.test.mjs",
     "check:deploy": "node scripts/check-deploy.mjs",
+    "check:pages-functions": "npx --yes wrangler@3.114.17 pages functions build ./functions --outdir .pages-functions-build --build-output-directory dist --compatibility-date 2024-09-23",
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {

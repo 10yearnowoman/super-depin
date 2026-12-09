@@ -1,6 +1,8 @@
+import { parseContext, salesResult, assertCareerDelivery, explainSales, explanationInstruction } from '../../shared/sales.mjs'
 import type { PagesFunction } from '../types'
 import { requirePreview, rateLimit } from '../_lib/access'
 import { generateAgent, modelFor, ProviderError } from '../_lib/agent-engine'
+import { annotateCatalog, loadWorkbenchCatalog } from '../_lib/sales-catalog'
 import { json, methodNotAllowed, options, originError, readJson, requestId, safeError, sameOrigin, textField } from '../_lib/http'
 import { knowledgeFor } from '../_lib/runtime'
 import { isAction, isMode } from '../_lib/schema'
@@ -11,6 +13,7 @@ function cleanForm(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('请求格式不正确。')
   const form = value as Record<string, unknown>
   return {
+    salesContext: parseContext(form.salesContext),
     studentMessage: textField(form.studentMessage, 20_000, '学生原话'),
     previousChat: textField(form.previousChat, 30_000, '前文聊天'),
     background: textField(form.background, 20_000, '学生背景'),
@@ -25,7 +28,39 @@ function cleanForm(value: unknown): Record<string, unknown> {
     concern: textField(form.concern, 10_000, '当前困惑'),
     duration: textField(form.duration, 20, '沟通时长'),
     focus: textField(form.focus, 5_000, '分析重点'),
+    school: textField(form.school, 200, '学校'),
+    major: textField(form.major, 200, '专业'),
+    grade: textField(form.grade, 80, '年级'),
+    city: textField(form.city, 80, '城市'),
+    direction: textField(form.direction, 500, '意向方向'),
+    experience: textField(form.experience, 4_000, '经历'),
+    question: textField(form.question, 2_000, '关注问题'),
+    scores: cleanScores(form.scores),
   }
+}
+
+const SCORE_KEYS = {
+  RIASEC: ['R', 'I', 'A', 'S', 'E', 'C'],
+  BIG5: ['E', 'A', 'C', 'N', 'O'],
+  VALUES: ['TF', 'GM', 'AU', 'SE', 'EC', 'SV', 'CH', 'LS'],
+}
+
+function cleanScores(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const source = value as Record<string, unknown>
+  const scores: Record<string, Record<string, number>> = {}
+  for (const [section, keys] of Object.entries(SCORE_KEYS)) {
+    const row = source[section]
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return undefined
+    const record = row as Record<string, unknown>
+    scores[section] = {}
+    for (const key of keys) {
+      const score = record[key]
+      if (typeof score !== 'number' || !Number.isFinite(score)) return undefined
+      scores[section][key] = score
+    }
+  }
+  return scores
 }
 
 export const onRequest: PagesFunction = async (context) => {
@@ -40,6 +75,7 @@ export const onRequest: PagesFunction = async (context) => {
 
   const id = requestId()
   const started = Date.now()
+  let modelCallMade = false
   try {
     const body = await readJson(context.request, MAX_BODY_BYTES)
     if (!isMode(body.mode)) throw new Error('任务模式不正确。')
@@ -48,13 +84,36 @@ export const onRequest: PagesFunction = async (context) => {
     const form = cleanForm(body.form)
     const snapshot = action === 'reanalyze' ? undefined : body.snapshot
     const knowledge = knowledgeFor(body.mode)
-    const generated = await generateAgent(body.mode, form, action, snapshot, context.env, knowledge.text)
-    console.info(JSON.stringify({ request_id: id, provider_status: generated.demoMode ? null : 200, provider_error_code: null, model: modelFor(context.env), duration_ms: Date.now() - started }))
-    return json(context.request, context.env, 200, { ...generated.result, demo_mode: generated.demoMode, request_id: id })
+    let modelError: string | null = null
+    let generated: {result:Record<string,unknown>;demoMode:boolean}
+    if (body.mode === 'career_script') {
+      generated = await generateAgent(body.mode, form, action, snapshot, context.env, knowledge.text)
+      modelCallMade = generated.demoMode === false
+      generated.result.execution_mode = generated.demoMode ? 'demo' : 'real_model'
+      assertCareerDelivery(generated.result.recommended_reply)
+    } else {
+      const catalog = await loadWorkbenchCatalog(context.env)
+      const rules = annotateCatalog(salesResult(body.mode, form, catalog.jobs, action, snapshot as Parameters<typeof salesResult>[4], catalog.templates), catalog)
+      generated = { result: rules, demoMode: false }
+      if (action === 'reanalyze' && context.env.DEEPSEEK_API_KEY?.trim()) {
+        try {
+          generated = { result: await explainSales(rules, async brain => {
+            const explanation = await generateAgent(body.mode as 'student_reply' | 'product_consultation', {verified_sales_brain:brain,studentMessage:form.studentMessage}, 'reanalyze', undefined, context.env, explanationInstruction)
+            return String(explanation.result.recommended_reply)
+          }), demoMode: false }
+          modelCallMade = true
+        } catch (error) {
+          modelCallMade = false
+          modelError = error instanceof ProviderError ? error.errorType : 'model_explanation_failed'
+        }
+      }
+    }
+    console.info(JSON.stringify({ request_id: id, provider_status: modelCallMade ? 200 : null, provider_error_code: modelError, model: modelFor(context.env), duration_ms: Date.now() - started, model_call_made: modelCallMade }))
+    return json(context.request, context.env, 200, { ...generated.result, demo_mode: generated.demoMode, model_call_made: modelCallMade, ...(modelError ? { model_error: modelError } : {}), request_id: id })
   } catch (error) {
     const providerError = error instanceof ProviderError ? error : null
-    console.error(JSON.stringify({ request_id: id, provider_status: providerError?.providerStatus ?? null, provider_error_code: providerError?.providerErrorCode ?? null, model: modelFor(context.env), duration_ms: Date.now() - started }))
-    if (providerError) return json(context.request, context.env, providerError.providerStatus && providerError.providerStatus >= 400 ? providerError.providerStatus : 502, { error: providerError.message, error_type: providerError.errorType, provider_status: providerError.providerStatus, provider_error_code: providerError.providerErrorCode, request_id: id })
-    return json(context.request, context.env, 400, { error: safeError(error, '生成失败，请稍后重试。'), request_id: id })
+    console.error(JSON.stringify({ request_id: id, provider_status: providerError?.providerStatus ?? null, provider_error_code: providerError?.providerErrorCode ?? null, model: modelFor(context.env), duration_ms: Date.now() - started, model_call_made: false }))
+    if (providerError) return json(context.request, context.env, providerError.providerStatus && providerError.providerStatus >= 400 ? providerError.providerStatus : 502, { error: providerError.message, error_type: providerError.errorType, provider_status: providerError.providerStatus, provider_error_code: providerError.providerErrorCode, model_call_made: false, request_id: id })
+    return json(context.request, context.env, 400, { error: safeError(error, '生成失败，请稍后重试。'), model_call_made: modelCallMade, request_id: id })
   }
 }
