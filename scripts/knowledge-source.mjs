@@ -41,7 +41,7 @@ export async function readBundles() {
   const bundles = {}
   for (const [mode, agent] of Object.entries(agents)) {
     const documents = await readDocuments(bundleFiles(mode))
-    const hash = await fingerprint(['knowledge-base/' + agent.name + '/manifest.mjs'], documents)
+    const hash = await fingerprint(['knowledge-base/' + agent.name + '/manifest.mjs', ...(agent.sources || [])], documents)
     bundles[mode] = {mode, version: agent.version + '+' + hash, documents}
   }
   const versions = Object.fromEntries(Object.entries(bundles).map(([mode, bundle]) => [mode, bundle.version]))

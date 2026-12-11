@@ -29,6 +29,10 @@ async function directory(db, cipher, offset) {
   return { rows, more: results.length > 50 }
 }
 
+function preparation(draft) {
+  return brief({...draft.profile, replies:draft.replies})
+}
+
 function summary(draft) {
   const { name, school, major, grade } = draft.profile
   return { name, school, major, grade, approved: draft.approved, generated: !!draft.script }
@@ -64,7 +68,7 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
   }
   const versions = async () => (await db.prepare('SELECT revision,published_at FROM assessment_delivery_versions WHERE id=? ORDER BY revision DESC').bind(id).all()).results
   previous.legacy ??= !previous.edits
-  if (action === 'open' || action === 'unlock') return { id, revision: row.revision, record, draft: previous, prep:brief(previous.profile), versions: await versions() }
+  if (action === 'open' || action === 'unlock') return { id, revision: row.revision, record, draft: previous, prep:preparation(previous), versions: await versions() }
 
   valid(['save','generate','append','rewrite','continue','approve','shorter','warmer','professional'].includes(action))
   if (row.revision !== body.revision) throw new AssessmentError('revision_conflict', 409)
@@ -134,12 +138,13 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
         form.context = prefix.slice(-2000)+'【改写位置】'+suffix.slice(0,2000)
       }
     }
+    if (!generateAll && form.segment !== 'continue') form.replies = draft.replies
     const result = await requestConsultation(() =>
       generate(form, generateAll || form.segment ? 'reanalyze' : action, generateAll || form.segment ? '' : script))
     draft.script = prefix + clean(result.recommended_reply, 64000) + suffix
     valid(draft.script.length <= 64000)
     draft.mode = result.execution_path
-    if ((generateAll || !draft.coach) && typeof result.coach === 'string') draft.coach = result.coach
+    if ((generateAll || action === 'continue' || !draft.coach) && typeof result.coach === 'string') draft.coach = result.coach
     if (generateAll) {
       Object.assign(draft, composeMaterials(report, result.materials, edits))
       draft.source = report.source
@@ -158,5 +163,5 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
   }
   const [write] = await db.batch(batch)
   if (write.meta.changes !== 1) throw new AssessmentError('revision_conflict', 409)
-  return { id, revision, record, draft, prep:brief(profile), versions: await versions() }
+  return { id, revision, record, draft, prep:preparation(draft), versions: await versions() }
 }

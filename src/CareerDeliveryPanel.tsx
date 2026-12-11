@@ -134,7 +134,8 @@ export type Draft = {
 }
 type Prep = {
   subject:string; code?:string; field?:string; stage:string; examples:string[]; routes:string[]; tradeoff:string
-  roles:Array<{title:string;incident:string;work:string;cost:string;growth:string}>
+  roles:Array<{title:string;incident:string;work:string;cost:string;growth:string;day?:string;hiring?:string;entry?:string;risk?:string;ask?:string;sample?:string}>
+  questions?:Array<{question:string;reply:string}>
   links:Array<{label:string;url:string}>
 }
 type FileState = {prep:Prep; id:string; revision:number; record:AssessmentRecord; draft:Draft; versions:Array<{revision:number; published_at:number}>}
@@ -389,9 +390,22 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
           <h3>{file.prep.field || '从经历出发'} · 工作场景</h3>
           {file.prep.roles.map(r=><details key={r.title}>
             <summary>{r.title}　{r.incident}</summary>
-            <p>{r.work}。{r.cost}。</p><p>三到五年　{r.growth}。</p>
+            {r.day ? <>
+              <p>{r.day}</p>
+              <p><strong>面试时看什么　</strong>{r.hiring}</p>
+              <p><strong>实习怎么选　</strong>{r.entry}。</p>
+              <p><strong>发展与风险　</strong>{r.risk}</p>
+              <p><strong>招聘样本　</strong>{r.sample}</p>
+              <p>{r.ask}</p>
+            </> : <><p>{r.work}。{r.cost}。</p><p>三到五年　{r.growth}。</p></>}
           </details>)}
           {file.prep.examples.map(line=><p key={line}>{line}</p>)}
+          {file.prep.questions?.length ? <>
+            <h3>学生接着问</h3>
+            {file.prep.questions.map(item=><details key={item.question}>
+              <summary>{item.question}</summary><p style={{whiteSpace:'pre-line'}}>{item.reply}</p>
+            </details>)}
+          </> : null}
           <h3>取舍与追问</h3>
           {file.prep.routes.map(line=><p key={line}>{line}</p>)}
           <p>{file.prep.tradeoff}</p>

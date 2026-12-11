@@ -1,3 +1,4 @@
+import { artsPreparation } from '../../knowledge-base/career/03-roles/arts.mjs'
 import { professionalContext } from '../../knowledge-base/career/03-roles/match.mjs'
 
 const references = [
@@ -17,12 +18,17 @@ const references = [
 
 export function brief(profile) {
   const {grade='',city='',direction='',experience='',question=''} = profile
-  const {subject,code,field,industry,roles} = professionalContext(profile)
-  const text = [subject,direction,experience,question,profile.answer,city].join(' ')
-  const examples = industry ? [industry] : []
+  const replies = Array.isArray(profile.replies) ? profile.replies : []
+  const base = professionalContext({...profile, answer:profile.answer || replies.at(-1)})
+  const arts = artsPreparation(profile,base)
+  const {subject,code,industry} = base
+  const {field,roles} = arts || base
+  const text = [subject,direction,experience,question,...replies,profile.answer,city].join(' ')
+  const examples = arts ? [...arts.examples] : industry ? [industry] : []
   if (roles.some(r=>r.title==='内容运营')) examples.push('小红书运营实习示例：既写官号，也从用户群整理反馈。可以比较学生喜欢创作还是持续回应用户。')
   if (roles.some(r=>r.title==='软件测试')) examples.push('哔哩哔哩测试开发示例：客户端、服务端和网页端都有自动化与工具开发任务。可以聊发现问题和写工具的区别。')
-  if (!roles.length) examples.push('先问这门专业里最熟悉的一门课。结合课程成果讲本专业对口、上下游协作和跨行业三类岗位，挑最贴近的两类展开。')
+  if (arts && !roles.length) examples.push('刚才这些工作都可以先放下。听清学生最想避开的日常，再换行业或换一种分工。')
+  if (!arts && !roles.length) examples.push('先问这门专业里最熟悉的一门课。结合课程成果讲本专业对口、上下游协作和跨行业三类岗位，挑最贴近的两类展开。')
   const stage = /大一|大二|一年级|二年级/.test(grade) ? '先聊课程里喜欢的环节和分流选择，允许方向继续变化。'
     : /大三|三年级/.test(grade) ? '把暑期、推免或备考准备和秋招放在同一张时间表上，问清最怕错过哪个窗口。'
     : /大四|毕业|大五|四年级/.test(grade) ? '先问手里还有哪些录用或升学机会、哪天要答复，再谈取舍。'
@@ -30,15 +36,16 @@ export function brief(profile) {
   const routes = ['先看第一份工作能接触到什么业务，再看你最想保留哪些选择。']
   if (/考研|保研|推免|国内读研/.test(text))
     routes.push('本科入职后能做哪部分？比较备考和秋招的时间冲突，再看研究生训练能补哪一块。')
-  if (/留学|出国|海外|港澳|香港|澳门|国外读研|英国|新加坡/.test(text))
+  if (/留学|出国|海外读研|海外升学|港澳|香港|港研|港校|港硕|澳门|国外读研|英国|新加坡/.test(text))
     routes.push('读完想在哪工作？把课程、导师项目、语言、总预算和少工作几年的成本放在一起谈。港澳和海外项目按具体学校区分。')
   if (/编制|考编|事业单位|考公|公务员|教编/.test(text))
-    routes.push('想留下来，还是喜欢具体的工作？把公务员、事业单位和学校招聘分开讲，先弄清目标地区和岗位职责。')
+    routes.push(arts ? '如果都能留在同一座城市，你更愿意每天备课带班，还是跟不同部门确认材料和进度？公务员、事业单位和学校招聘各有条件。' : '想留下来，还是喜欢具体的工作？把公务员、事业单位和学校招聘分开讲，先弄清目标地区和岗位职责。')
   if (/教师|师范|教编|法考|律师/.test(text))
-    routes.push('把取得资格和获得岗位拆开。追问拿证后最愿意做哪一部分工作，报考条件看当地当年公告。')
+    routes.push(arts ? '拿到资格以后，你最想在哪类单位做什么？当地当年的招聘还会看专业、学段或具体岗位要求。' : '把取得资格和获得岗位拆开。追问拿证后最愿意做哪一部分工作，报考条件看当地当年公告。')
+  if (arts?.route) routes.push(arts.route)
   return {
-    subject, code, field, stage, roles, routes, examples,
+    subject, code, field, stage, roles, routes, examples, questions:arts?.questions, comparison:arts?.comparison,
     tradeoff:`${city ? '先确认是否想留在'+city+'。' : '先问能接受哪些城市。'}比较同城同届的底薪、浮动部分、房租、通勤和忙季。竞争看招聘对象和筛选环节，别用个别高薪代表应届行情。`,
-    links:references.filter(([pattern])=>pattern.test(text+' '+grade+' '+roles.map(r=>r.title).join(' '))).map(([,label,url])=>({label,url})),
+    links:[...(arts?.links || []), ...references.filter(([pattern])=>pattern.test(text+' '+grade+' '+roles.map(r=>r.title).join(' '))).map(([,label,url])=>({label,url}))],
   }
 }

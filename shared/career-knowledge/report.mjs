@@ -57,7 +57,7 @@ export function buildCareerReport({ profile, result }) {
     {title:'哪种日常更吸引你？',body:'你喜欢的是哪个环节？\n哪一部分让你犹豫？'},
     {title:'哪些条件不能让步？',body:c.constraint},
     {title:'三五年后可能负责什么？',body:c.roles.map(r=>r.growth).join('\n') || c.past},
-    {title:'第一份工作',body:c.roles.map(r=>r.title+' · '+r.work.split('，')[0]).join('\n') || c.opening},
+    {title:'第一份工作',body:c.roles.map(r=>r.title+' · '+(r.entry || r.work.split('，')[0])).join('\n') || c.opening},
     {title:'毕业时怎么选？',body:c.routes.join('\n')},
     {title:'聊完以后',body:'现在更倾向哪条路？\n什么情况会让你改变主意？'},
   ]
