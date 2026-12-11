@@ -1,3 +1,4 @@
+import { brief } from '../career-knowledge/brief.mjs'
 import { AssessmentError, normalizeAccessCode, accessCodeDigest } from './store.mjs'
 import { buildCareerReport, composeMaterials } from '../career-knowledge/report.mjs'
 import { requestConsultation } from '../career-knowledge/deliver.mjs'
@@ -63,9 +64,9 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
   }
   const versions = async () => (await db.prepare('SELECT revision,published_at FROM assessment_delivery_versions WHERE id=? ORDER BY revision DESC').bind(id).all()).results
   previous.legacy ??= !previous.edits
-  if (action === 'open' || action === 'unlock') return { id, revision: row.revision, record, draft: previous, versions: await versions() }
+  if (action === 'open' || action === 'unlock') return { id, revision: row.revision, record, draft: previous, prep:brief(previous.profile), versions: await versions() }
 
-  valid(['save','generate','approve','shorter','warmer','professional'].includes(action))
+  valid(['save','generate','append','rewrite','continue','approve','shorter','warmer','professional'].includes(action))
   if (row.revision !== body.revision) throw new AssessmentError('revision_conflict', 409)
   const input = body.draft
   valid(input && ['25','30'].includes(input.duration))
@@ -82,10 +83,17 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
     if (profileChanged && section.id === 'background' && !Object.hasOwn(edits, section.id)) return section
     return { ...section, body }
   })
+  const script = input.script ?? ''
+  valid(typeof script === 'string' && script.length <= 64000)
   const draft = {
+    pending: previous.pending, replies:previous.replies || [],
     legacy: action !== 'generate' && previous.legacy,
     profile, notes, duration, sections, edits, source:previous.source, approved:action === 'approve',
-    script:clean(input.script ?? '', 64000), mode:previous.mode, coach:previous.coach, slides:previous.slides,
+    script, mode:previous.mode, coach:previous.coach, slides:previous.slides,
+  }
+  if (input.slides !== undefined) {
+    valid(Array.isArray(input.slides) && input.slides.length <= 100)
+    draft.slides = input.slides.map(page=>({title:clean(page.title,1000), body:clean(page.body,16000)}))
   }
   if (action !== 'save' && action !== 'approve') {
     const generateAll = action === 'generate'
@@ -94,11 +102,44 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
       duration, scores:record.result.scores, includeMaterials:generateAll,
       focus: Object.entries(edits).map(([id, text])=> id + '　' + text).join('\n') }
     if (profile.name) form.focus = form.focus.replaceAll(profile.name, '同学')
+    let prefix = '', suffix = ''
+    if (generateAll) {
+      draft.replies = []
+      draft.pending = body.staged ? 'roles' : undefined
+      if (body.staged) form.segment = 'opening'
+    } else if (action === 'append') {
+      valid(['roles','paths'].includes(previous.pending))
+      form.segment = previous.pending
+      form.context = script
+      form.outline = draft.slides
+      prefix = script + '\n\n'
+      draft.pending = previous.pending === 'roles' ? 'paths' : undefined
+    } else if (action === 'continue' || action === 'rewrite') {
+      const { start, end } = body
+      valid(Number.isSafeInteger(start) && start >= 0 && start <= script.length)
+      prefix = script.slice(0,start)
+      form.segment = action
+      form.replies = draft.replies
+      if (action === 'continue') {
+        form.answer = clean(body.answer,2000)
+        valid(form.answer && prefix.trim())
+        form.context = prefix
+        prefix += '\n\n'
+        draft.replies = [...draft.replies,form.answer].slice(-8)
+        draft.pending = undefined
+      } else {
+        valid(Number.isSafeInteger(end) && end > start && end <= script.length)
+        suffix = script.slice(end)
+        form.selection = script.slice(start,end)
+        form.context = prefix.slice(-2000)+'【改写位置】'+suffix.slice(0,2000)
+      }
+    }
     const result = await requestConsultation(() =>
-      generate(form, generateAll ? 'reanalyze' : action, generateAll ? '' : draft.script))
-    draft.script = clean(result.recommended_reply, 64000)
+      generate(form, generateAll || form.segment ? 'reanalyze' : action, generateAll || form.segment ? '' : script))
+    draft.script = prefix + clean(result.recommended_reply, 64000) + suffix
+    valid(draft.script.length <= 64000)
     draft.mode = result.execution_path
-    if (typeof result.coach === 'string') draft.coach = result.coach
+    if ((generateAll || !draft.coach) && typeof result.coach === 'string') draft.coach = result.coach
     if (generateAll) {
       Object.assign(draft, composeMaterials(report, result.materials, edits))
       draft.source = report.source
@@ -117,5 +158,5 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
   }
   const [write] = await db.batch(batch)
   if (write.meta.changes !== 1) throw new AssessmentError('revision_conflict', 409)
-  return { id, revision, record, draft, versions: await versions() }
+  return { id, revision, record, draft, prep:brief(profile), versions: await versions() }
 }

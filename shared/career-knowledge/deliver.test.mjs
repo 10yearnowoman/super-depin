@@ -43,3 +43,22 @@ describe('teacher conversations', () => {
     expect((await loadKnowledge('student_reply')).files).toContain('agent/knowledge/career_direction.md')
   })
 })
+
+describe('professional preparation', () => {
+  it('uses the catalog and keeps role examples separate from personal assessment scores', async () => {
+    const { brief } = await import('./brief.mjs')
+    const { fields } = await import('./fields.mjs')
+    expect(fields).toHaveLength(18)
+    const roles = fields.flatMap(field=>field.roles)
+    expect(new Set(roles.map(r=>r.title)).size).toBe(54)
+    for (const role of roles) expect(Object.values(role).every(Boolean)).toBe(true)
+    const p = brief({major:'机械设计制造及其自动化',grade:'大三',question:'家里想让我考编，我想考研'})
+    expect(p.roles.map(r=>r.title)).toEqual(['机械设计','工艺工程师','供应商质量工程师'])
+    expect(p.stage).toContain('秋招')
+    expect(p.routes.join('')).toMatch(/海外.*事业单位/)
+    expect(brief({major:'电子商务'}).field).toContain('工商')
+    expect(brief({major:'财务管理'}).field).toContain('财会')
+    expect(brief({major:'080901'}).subject).toBe('计算机科学与技术')
+    expect(brief({major:'新闻学'}).links.some(l=>l.url.includes('xiaohongshu.com'))).toBe(true)
+  })
+})

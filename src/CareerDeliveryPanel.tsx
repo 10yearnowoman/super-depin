@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useRef, useEffect, useState, type FormEvent } from 'react'
 import * as Tabs from '@radix-ui/react-tabs'
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Download, FolderOpen, KeyRound, Search, Save, Sparkles, X } from 'lucide-react'
 import { exportFile, slidePages, type ExportKind } from './delivery-exports'
@@ -128,19 +128,26 @@ export type Draft = {
   sections:Array<{id:string; title:string; body:string}>; approved:boolean; source:string
   slides?:Array<{title:string;body:string}>
   coach?:string
+  pending?: "roles"|"paths"
+  replies?:string[]
   legacy?:boolean
 }
-type FileState = {id:string; revision:number; record:AssessmentRecord; draft:Draft; versions:Array<{revision:number; published_at:number}>}
+type Prep = {
+  subject:string; code?:string; field?:string; stage:string; examples:string[]; routes:string[]; tradeoff:string
+  roles:Array<{title:string;incident:string;work:string;cost:string;growth:string}>
+  links:Array<{label:string;url:string}>
+}
+type FileState = {prep:Prep; id:string; revision:number; record:AssessmentRecord; draft:Draft; versions:Array<{revision:number; published_at:number}>}
 type Row = Profile & {id:string; updated:number; approved:boolean; generated:boolean}
 const labels:Record<keyof Profile,string> = {name:'姓名',school:'学校',major:'专业',grade:'年级',city:'意向城市',direction:'职业方向',experience:'项目与实习经历',question:'当前困惑'}
-const panels = ['学生资料','测评结果','规划报告','演示文稿','咨询逐字稿'] as const
+const panels = ['学生资料','测评结果','规划报告','演示文稿','咨询逐字稿','老师备课'] as const
 const errors:Record<string,string> = {
   delivery_schema_missing:'档案库尚未初始化，请联系管理员。',
   assessment_not_found:'没有找到这份测评，请核对学生访问码。',
   invalid_access_code:'请检查学生访问码的格式。',
   agent_session_required:'请重新登录后继续。',
   revision_conflict:'其他窗口已保存新版本。请先保留修改，再重新打开这份档案。',
-  timeout:'生成超时，原稿仍在。请稍后重试。',
+  timeout:'本段生成超时，已完成的内容已保留。',
   invalid_response:'模型返回的文件不完整，请重新生成。',
   rate_limited:'模型请求较多，请稍后重试。',
   insufficient_balance:'模型账户余额不足。',
@@ -194,6 +201,8 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
   const [past,setPast] = useState<{revision:number; draft:Draft}|null>(null)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const [answer,setAnswer] = useState('')
   const [slide,setSlide] = useState(0)
   const draft = file?.draft
   const approved = !!draft?.approved && !dirty
@@ -241,7 +250,7 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
   }
   function goBack() {
     if(busy || (dirty && !confirm('要放弃未保存的修改吗？'))) return
-    setFile(null); setPast(null); setDirty(false); setStale(false)
+    setAnswer('');setFile(null); setPast(null); setDirty(false); setStale(false)
     setPanel(panels[0]); setError('');setNotice('');setSlide(0)
   }
   async function run(action:string,extras:Record<string,unknown>={}) {
@@ -253,10 +262,24 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
         setPast({revision:Number(extras.revision),draft:old.draft})
         return
       }
-      const input = draft && {profile:draft.profile,notes:draft.notes,duration:draft.duration,sections:draft.sections,script:draft.script}
-      const next = await request<FileState>({action,id:file?.id,revision:file?.revision,draft:input,...extras})
+      const input = draft && {profile:draft.profile,notes:draft.notes,duration:draft.duration,sections:draft.sections,slides:draft.slides,script:draft.script}
+      let next = await request<FileState>({action,id:file?.id,revision:file?.revision,draft:input,staged:action==='generate',...extras})
+      while((action==='generate'||action==='append') && next.draft.pending){
+        setFile(next);setDirty(false);setStale(false);setSlide(0);setPast(null)
+        setBusy(next.draft.pending)
+        next = await request<FileState>({action:'append',id:next.id,revision:next.revision,draft:{profile:next.draft.profile,notes:next.draft.notes,duration:next.draft.duration,sections:next.draft.sections,script:next.draft.script}})
+      }
+      if(action==='continue'||action==='generate') setAnswer('')
+      if(action==='continue'||action==='rewrite'){
+        setNotice(action==='continue'?'已保留光标前的内容，报告和演示文稿未改动':'已改写选中段落')
+        requestAnimationFrame(()=>{
+          const position = Number(extras.start)
+          editor.current?.focus()
+          editor.current?.setSelectionRange(position,position)
+        })
+      }
       setFile(next);setCode('');setDirty(false);setStale(false);setPast(null);setSlide(0)
-      if(['generate','shorter','professional','warmer'].includes(action)) setPanel(panels[4])
+      if(['generate','append','shorter','professional','warmer'].includes(action)) setPanel(panels[4])
       if(action==='save') setNotice('已保存')
     }catch(cause){ setError(cause instanceof Error ? cause.message : '请重试') }
     finally{setBusy('')}
@@ -296,10 +319,11 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
       <div><h1>{draft.profile.name || '学生档案'}</h1><p>{draft.profile.school} · {draft.profile.major} · {draft.profile.grade}</p></div>
       <div className="row">
         {dirty && <button onClick={()=>void run('save')} disabled={!!busy}><Save size={16}/>保存修改</button>}
-        <button className="primary" disabled={!!busy} onClick={()=>void run('generate')}><Sparkles size={16}/>{busy==='generate'?'正在分析…':draft.script?'重新生成咨询材料':'生成咨询材料'}</button>
+        <button className="primary" disabled={!!busy} onClick={()=>void run('generate')}><Sparkles size={16}/>{busy==='generate'?'1/3 报告与开场…':busy==='roles'?'2/3 岗位讲解…':busy==='paths'?'3/3 发展路径…':draft.script?'重新生成咨询材料':'生成咨询材料'}</button>
       </div>
     </div>
     {message}
+    {draft.pending && !busy && <button onClick={()=>void run('append')}>接着生成{draft.pending==='roles'?'岗位讲解':'发展路径'}</button>}
     {draft.legacy && <p className="notice">旧版报告会在重新生成时更新。需要留存原文，可先归档。</p>}
     {stale && <p className="notice">资料有改动，可重新生成咨询材料。</p>}
     <Tabs.Root value={panel} onValueChange={v=>{setPanel(v);setSlide(0)}}>
@@ -324,6 +348,10 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
         </Tabs.Content>
         <Tabs.Content value={panels[3]}>
           {pages[slide] && <div className="slide"><strong>得聘　职业规划</strong><h2>{pages[slide].title}</h2><p>{pages[slide].body}</p></div>}
+          {pages[slide] && <details key={slide}><summary>编辑本页</summary>
+            <input aria-label="本页标题" value={pages[slide].title} onChange={e=>edit({slides:pages.map((page,i)=>i===slide?{...page,title:e.target.value}:page)})}/>
+            <textarea aria-label="本页正文" value={pages[slide].body} onChange={e=>edit({slides:pages.map((page,i)=>i===slide?{...page,body:e.target.value}:page)})}/>
+          </details>}
           <div className="pager"><button disabled={!slide} onClick={()=>setSlide(slide-1)}>上一页</button>{slide+1} / {pages.length}<button disabled={slide+1>=pages.length} onClick={()=>setSlide(slide+1)}>下一页</button></div>
         </Tabs.Content>
         <Tabs.Content value={panels[4]}>
@@ -334,7 +362,41 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
           </div>
           {draft.coach && <details><summary>老师备忘</summary><p style={{whiteSpace:"pre-line"}}>{draft.coach}</p></details>}
           {draft.mode==='no_api_key_deterministic' && <p className="notice">本地规则草稿 · 未调用模型</p>}
-          <textarea aria-label="咨询逐字稿" className="script" placeholder="直接写稿，或点击上方生成咨询材料" value={draft.script} onChange={e=>edit({script:e.target.value})}/>
+          <textarea ref={editor} aria-label="咨询逐字稿" className="script" placeholder="直接写稿，或点击上方生成咨询材料" value={draft.script} onChange={e=>edit({script:e.target.value})}/>
+          {draft.script && <div>
+            <div className="row">
+              <button onClick={()=>{
+                const area=editor.current
+                if(!area || area.selectionStart===area.selectionEnd) return setError('请先选中要改写的文字')
+                void run('rewrite',{start:area.selectionStart,end:area.selectionEnd})
+              }}>{busy==='rewrite'?'改写中…':'重写选中段'}</button>
+              <span>{draft.script.length} 字符</span>
+            </div>
+            <label>学生刚才怎么说？<textarea rows={2} maxLength={2000} placeholder="把光标放在讲到的位置，再输入学生的回答" value={answer} onChange={e=>setAnswer(e.target.value)}/></label>
+            <button disabled={!answer.trim()} onClick={()=>{
+              const start=editor.current?.selectionStart
+              if(!start) return setError('请先在逐字稿里点一下讲到的位置')
+              void run('continue',{start,answer})
+            }}>{busy==='continue'?'续写中…':'保留光标前内容，重写后文'}</button>
+          </div>}
+        </Tabs.Content>
+        <Tabs.Content value={panels[5]}>
+          <h2>{[file.prep.subject,file.prep.code,draft.profile.grade].filter(Boolean).join(' · ') || '面谈准备'}</h2>
+          {dirty && <p>保存修改后更新备课资料</p>}
+          <p>{file.prep.stage}</p>
+          {draft.coach && <p style={{whiteSpace:'pre-line'}}>{draft.coach}</p>}
+          {draft.replies?.map((reply,i)=><p key={i}>现场回答　{reply}</p>)}
+          <h3>{file.prep.field || '从经历出发'} · 工作场景</h3>
+          {file.prep.roles.map(r=><details key={r.title}>
+            <summary>{r.title}　{r.incident}</summary>
+            <p>{r.work}。{r.cost}。</p><p>三到五年　{r.growth}。</p>
+          </details>)}
+          {file.prep.examples.map(line=><p key={line}>{line}</p>)}
+          <h3>取舍与追问</h3>
+          {file.prep.routes.map(line=><p key={line}>{line}</p>)}
+          <p>{file.prep.tradeoff}</p>
+          <h3>备课资料</h3>
+          {file.prep.links.map(l=><p key={l.url}><a target="_blank" rel="noreferrer" href={l.url}>{l.label} ↗</a></p>)}
         </Tabs.Content>
       </fieldset>
     </Tabs.Root>

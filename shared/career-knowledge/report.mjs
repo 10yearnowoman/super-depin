@@ -45,20 +45,21 @@ export function buildCareerReport({ profile, result }) {
     { id:'big5', title:'你习惯怎么做事', body:listScores(scores.BIG5,BIG5_ORDER,BIG5)+'\n想想上一次赶进度。你喜欢先自己做出一版，还是和同伴边聊边改？找实习时，可以问问团队一般怎么分工。' },
     { id:'values', title:'选工作时你看重什么', body:listScores(scores.VALUES,VALUE_ORDER,VALUES)+'\n'+priorities },
     { id:'reality', title:'从经历里找线索', body:c.past+'\n'+c.constraint },
-    { id:'directions', title:'这份工作平时做什么', body:[...c.options,c.reason].join('\n') },
-    { id:'path', title:'发展路径', body:`先${c.task}。记下第一版遇到的困难和你改过的地方。下次面试，就从这个细节讲起。` },
-    { id:'actions', title:'这周和下周', body:'这周留出一个晚上做初稿，周末请人试一试，把反馈记下来。'+c.review },
+    { id:'directions', title:'几份工作的日常', body:c.options.join('\n') || c.opening },
+    { id:'path', title:'第一份工作与三五年后的可能', body:c.path },
+    { id:'actions', title:'毕业前的选择', body:c.routes.join('\n') },
   ]
   const slides = [
     {title:'今天想聊什么',body:profile.question || c.opening},
     {title:'从一次亲身经历说起',body:c.past},
     {title:'这点像你吗？',body:interestLine(scores)},
-    ...[c.first,c.second].filter(Boolean).map(item=>({title:item[1],body:item[2]+'\n'+item[3]})),
-    ...(!c.first ? [{title:'如果再来一次',body:'哪件事愿意再做？\n哪一步最想交给别人？'}] : []),
-    {title:'有哪些条件不能让步？',body:c.constraint},
-    {title:'我建议先试这一步',body:c.reason},
-    {title:'这周做一件小事',body:c.task},
-    {title:'下周带着结果再聊',body:c.review},
+    ...c.roles.map(r=>({title:r.title,body:r.incident+'\n'+r.work+'\n'+r.cost})),
+    {title:'哪种日常更吸引你？',body:'你喜欢的是哪个环节？\n哪一部分让你犹豫？'},
+    {title:'哪些条件不能让步？',body:c.constraint},
+    {title:'三五年后可能负责什么？',body:c.roles.map(r=>r.growth).join('\n') || c.past},
+    {title:'第一份工作',body:c.roles.map(r=>r.title+' · '+r.work.split('，')[0]).join('\n') || c.opening},
+    {title:'毕业时怎么选？',body:c.routes.join('\n')},
+    {title:'聊完以后',body:'现在更倾向哪条路？\n什么情况会让你改变主意？'},
   ]
   return { version:'depin-career-report-v2', source:'', sections, slides }
 }
