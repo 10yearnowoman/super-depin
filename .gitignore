@@ -70,3 +70,5 @@ tools/resume-matcher/tests/sample_resume.docx
 !/server/customer-http.test.mjs
 !/server/assessment-proxy.mjs
 !/server/assessment-proxy.test.mjs
+
+!/server/delivery.mjs

@@ -17,9 +17,9 @@ const profile = {
   question: '测试目标岗位',
 }
 
-function createPage(state, fetcher = async () => { throw new Error('Unexpected fetch') }, { disableRandomUUID = false, speedUpSubmissionTimeout = false } = {}) {
+function createPage(state, fetcher = async () => { throw new Error('Unexpected fetch') }, { disableRandomUUID = false, speedUpSubmissionTimeout = false, newAssessment = false } = {}) {
   return new JSDOM(html, {
-    url: 'http://127.0.0.1/assessment',
+    url: 'http://127.0.0.1/assessment' + (newAssessment ? '?new=1' : ''),
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(window) {
@@ -164,8 +164,12 @@ test('failed network retry resends the same complete submission; success display
   assert.equal(savedReceipt.stage, 'complete')
   assert.deepEqual(savedReceipt.answers, {})
   assert.equal(savedReceipt.code, 'DP-ABCD-EFGH-JKLM-NPQR-STUV')
-  page.window.document.getElementById('reset').click()
-  const restarted = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
+  assert.equal(savedReceipt.profile.name, '')
+  assert.equal(page.window.document.querySelectorAll('#app button').length, 1)
+  assert.equal(page.window.document.querySelector('#app button').id, 'copyCode')
+  const next = createPage(savedReceipt, undefined, {newAssessment:true})
+  const restarted = JSON.parse(next.window.localStorage.getItem(STORAGE_KEY))
+  next.window.close()
   assert.equal(restarted.stage, 'welcome')
   assert.equal(restarted.code, '')
   assert.notEqual(restarted.submissionKey, key)

@@ -1,4 +1,9 @@
-const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)))
+function encode(bytes) {
+  const view = new Uint8Array(bytes)
+  let text = ''
+  for (let i = 0; i < view.length; i += 8192) text += String.fromCharCode(...view.subarray(i, i + 8192))
+  return btoa(text)
+}
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
 export const uuid=()=>crypto.randomUUID()
 export class Cipher {

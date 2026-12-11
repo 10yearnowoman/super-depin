@@ -98,7 +98,10 @@ def make_pptx(path, student, result, report):
     presentation.slide_height = Inches(7.5)
     name = student.get('name', '同学')
     slides = [('职业发展测评', f"{name} · {student.get('school', '')} · {student.get('major', '')}")]
-    slides.extend((section['title'], section['body'][:700]) for section in report['sections'])
+    for section in report['sections']:
+        text = section['body']
+        for start in range(0, len(text), 360):
+            slides.append((section['title'], text[start:start + 360]))
     for index, (title, body) in enumerate(slides, start=1):
         slide = presentation.slides.add_slide(presentation.slide_layouts[6])
         background = slide.background.fill
@@ -112,18 +115,8 @@ def make_pptx(path, student, result, report):
 
 
 def make_script(path, student, result, report):
-    name = student.get('name', '同学')
-    lines = [
-        '得聘 · 职业测评沟通提纲',
-        f"学生：{name}  学校：{student.get('school', '')}  专业：{student.get('major', '')}",
-        f"测评版本：{result.get('version', '')}",
-        '',
-        '八节内容与页面报告相同。美国职业标题不是中国招聘事实，也不连接公司产品。',
-        '',
-    ]
-    for section in report['sections']:
-        lines.extend([section['title'], section['body'], '【顾问记录】学生补充／已确认事实／未核实事项：____________________', ''])
-    path.write_text('\n'.join(lines), encoding='utf-8')
+    script = report.get('script') or shared_sections(student, result)['script']
+    path.write_text(script, encoding='utf-8')
 
 
 def generate_bundle(folder, student, result, report=None):

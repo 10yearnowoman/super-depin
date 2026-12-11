@@ -1,3 +1,5 @@
+import { handleDelivery } from './delivery.mjs'
+import { validAgentSession } from './assessment-proxy.mjs'
 import {handleLocalCustomer} from './customer-http.mjs'
 import './local-env.mjs'
 import { salesResult, assertCareerDelivery, explainSales, explanationInstruction } from '../shared/sales.mjs'
@@ -19,6 +21,7 @@ function json(res, status, payload) { res.writeHead(status, { 'content-type': 'a
 function readBody(req) { return new Promise((resolve, reject) => { let body = ''; req.on('data', (chunk) => { body += chunk; if (body.length > 1_000_000) reject(new Error('请求内容过大')); }); req.on('end', () => resolve(body)); req.on('error', reject) }) }
 
 const server = http.createServer(async (req, res) => {
+  if (await handleDelivery(req, res, provider)) return
   if (await handleAgentPreview(req, res)) return
   if (await handleLocalCustomer(req,res,provider.demoMode?null:async input=>{const result=await provider.generate({mode:'student_reply',form:{context:input},action:'reanalyze',knowledge:{text:'仅解释已确认的最小上下文，不添加业务事实；仅内部参考'}});return result.recommended_reply})) return
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': 'http://localhost:5173', 'access-control-allow-headers': 'content-type, x-requested-with' }); return res.end() }
@@ -28,6 +31,7 @@ const server = http.createServer(async (req, res) => {
     catch { return json(res,503,{ok:false,error:'本地私有资料加载失败，请检查准备产物。'}) }
   }
   if (req.method !== 'POST' || req.url !== '/api/generate') return json(res, 404, { error: '未找到接口' })
+  if (!validAgentSession(req, process.env.PREVIEW_ACCESS_CODE)) return json(res,401,{code_required:true,error:'agent_session_required'})
   const requestId = crypto.randomUUID(); const started = Date.now()
   let madeModelCall = false
   try {

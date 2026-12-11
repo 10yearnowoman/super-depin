@@ -12,8 +12,8 @@ export function hasForbiddenClaim(text: string): boolean {
 
 export function isCareerScriptClean(text: string): boolean {
   const normalized = text.toLowerCase()
-  const forbiddenTerms = ['24800', '26800', '32800', '55800', '299 元', '购买', '签约', '促签', '产品', '报价', '付费', '销售']
-  return !forbiddenTerms.some((term) => normalized.includes(term))
+  const forbiddenTerms = ['24800', '26800', '32800', '55800', '299 元', '购买', '签约', '促签', '公司产品', '报价', '付费服务', '推荐购买']
+  return !/\d[\d,.]*\s*元|推荐.{0,8}(陪跑|付费)/.test(normalized) && !forbiddenTerms.some((term) => normalized.includes(term))
 }
 
 export function modeLabel(mode: TaskMode): string {

@@ -1,13 +1,13 @@
 import { normalizeResult } from './schemas.mjs'
-import { deliverCareer, profileFromForm, runProbes } from '../shared/career-knowledge/deliver.mjs'
+import { careerForm, careerInstruction, deliverCareer, profileFromForm, runProbes } from '../shared/career-knowledge/deliver.mjs'
 import { evaluateDelivery } from '../shared/career-knowledge/quality.mjs'
 
 export class MockProvider {
   constructor() { this.demoMode = true }
   async generate({ mode, form, action, snapshot }) {
-    if (action !== 'reanalyze' && snapshot?.internal_analysis) return this.refine(mode, snapshot, action)
+    if (mode !== 'career_script' && action !== 'reanalyze' && snapshot?.internal_analysis) return this.refine(mode, snapshot, action)
     if (mode === 'career_script') {
-      const delivered = deliverCareer(form)
+      const delivered = deliverCareer(careerForm(form), action, snapshot?.recommended_reply)
       return { ...normalizeResult(delivered, mode), probe_log: delivered.probe_log, quality_review: delivered.quality_review, execution_path: delivered.execution_path }
     }
     if (mode === 'product_consultation') return normalizeResult(this.product(form), mode)
@@ -44,6 +44,11 @@ export class DeepSeekProvider {
   constructor(env) { this.apiKey = env.DEEPSEEK_API_KEY; this.baseUrl = (env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/$/, ''); this.model = env.DEEPSEEK_MODEL || 'deepseek-v4-flash'; this.demoMode = false }
   async generate({ mode, form, action, snapshot, knowledge }) {
     if (!this.apiKey || !this.model) throw new Error('DeepSeek 配置不完整')
+    if (mode === 'career_script') {
+      form = careerForm(form)
+      knowledge = { text: knowledge.text + '\n' + careerInstruction(form, action) }
+      snapshot = snapshot?.recommended_reply ? { recommended_reply: snapshot.recommended_reply } : undefined
+    }
     const careerBoundary = mode === 'career_script' ? '职业规划交付边界：全程零销售，不提产品、价格、促签或购买。学生背景、简历、目标和顾问观察均按输入原文使用；未知经历、招聘要求、企业岗位和结果不得补造。测评维度是自陈探索信息，不代表能力、招聘资格或岗位适合度，也不得推导未经验证的百分位；将测评模式表述为待核实的沟通假设，并结合简历及顾问核实信息。职业名称只能来自用户消息中的 probe_log。状态为 not_found、error 或 skipped 时不得补写该探头没有返回的职业。不得把检索顺序写成适合程度或总分。' : ''
     const system = `你是本地求职老师工作台的结构化输出引擎。严格遵守以下公开知识，只输出 JSON，不输出 Markdown 代码围栏。任务模式：${mode}。${careerBoundary}action=${action}。${action !== 'reanalyze' ? '这是语言回炉，必须锁定快照中的判断、事实、价格、风险、人工核验状态，只修改措辞、语气和长度。' : ''}\n${knowledge.text}`
     const probe = mode === 'career_script' ? runProbes(profileFromForm(form)) : null

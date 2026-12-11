@@ -22,35 +22,16 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import cases from './cases.mjs'
 import { lookupMajor, retrieveCareer } from './retrieve.mjs'
 
 export const PROBE_NAMES = ['专业', '职业', '任务', '技能', '路径', '信息缺口']
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const casePath = path.join(root, 'knowledge-base/assessment/counseling-cases/depin-adapted.jsonl')
-const fieldLabel = { major: '专业', direction: '目标', experience: '经历' }
-let caseCache
+const fieldLabel = { major: '专业', direction: '目标', experience: '经历', question: '关注问题', choice1: '方向一', choice2: '方向二' }
+
 
 function elapsed(started) {
   return Math.round((performance.now() - started) * 1000) / 1000
-}
-
-function loadCases() {
-  if (caseCache) return caseCache
-  try {
-    const text = fs.readFileSync(casePath, 'utf8')
-    caseCache = { status: 'loaded', rows: text.split('\n').filter(Boolean).map(line => JSON.parse(line)) }
-  } catch (error) {
-    caseCache = { status: 'error', rows: [], message: error instanceof Error ? error.message : 'read_failed' }
-  }
-  return caseCache
-}
-
-export function resetCaseCache() {
-  caseCache = undefined
 }
 
 export function profileFromForm(form = {}) {
@@ -66,11 +47,11 @@ export function profileFromForm(form = {}) {
     major: String(form.major || line('专业') || '').trim(),
     grade: String(form.grade || line('年级') || '').trim(),
     city: String(form.city || line('城市') || '').trim(),
-    direction: direction || goal,
+    direction: typeof form.goal === 'string' ? goal : direction,
     experience: String(form.experience || line('经历') || '').trim(),
-    question: String(form.question || form.concern || '').trim(),
-    goal,
-    concern: String(form.concern || '').trim(),
+    question: String(form.concern ?? form.question ?? '').trim(),
+    goal: typeof form.goal === 'string' ? goal : direction,
+    concern: String(form.concern ?? form.question ?? '').trim(),
     scores: form.scores && typeof form.scores === 'object' ? form.scores : null,
     duration: form.duration === '25' ? '25' : '30',
     durationRequested: String(form.duration || '30'),
@@ -81,7 +62,7 @@ export function selectProbes(profile) {
   const text = [profile.direction, profile.question, profile.goal, profile.concern].filter(Boolean).join('\n')
   let decision = 'exploration'
   if (/转行|改行|换专业|转向/.test(text)) decision = 'career_change'
-  else if (/取舍|比较|还是|哪一个|哪个/.test(text)) decision = 'compare'
+  else if (/取舍|比较|还是|哪一个|哪个|对比|\bvs\b/i.test(text)) decision = 'compare'
   else if (/技能|积累|课程|证书|作品/.test(text)) decision = 'skill'
   else if (/限制|时间不够|家里|费用|现实条件|不能去/.test(text)) decision = 'constraint'
   else if (/路径|发展|以后怎么|晋升/.test(text)) decision = 'path'
@@ -153,11 +134,7 @@ function occupationCards(retrieval) {
 }
 
 function caseLookup(decision, started) {
-  const loaded = loadCases()
-  if (loaded.status === 'error') {
-    return { status: 'error', records: [], duration_ms: elapsed(started), gaps: ['咨询案例知识库读取失败'] }
-  }
-  const records = loaded.rows.filter(row => row.decision === decision).slice(0, 2).map(row => ({
+  const records = cases.filter(row => row.decision === decision).slice(0, 2).map(row => ({
     id: row.id,
     source: row.source_dataset,
     source_record_id: row.source_record_id,
@@ -192,6 +169,7 @@ export function runProbes(profile) {
     major: normalized.major || '',
     direction: normalized.direction || '',
     experience: normalized.experience || '',
+    question: normalized.question || normalized.concern || '',
   }
   let retrieval = null
   let retrievalError = null
@@ -285,5 +263,10 @@ export function runProbes(profile) {
     caseHost.case_lookup = caseLookup(decision, performance.now())
     caseHost.gaps = [...caseHost.gaps, ...caseHost.case_lookup.gaps]
   }
-  return { decision, selected, logs, cards }
+  for (const log of logs) {
+    if (log.request === request && retrieval?.duration_ms != null) {
+      log.shared_retrieval_ms = retrieval.duration_ms
+    }
+  }
+  return { decision, selected, logs, cards, comparison: retrieval?.comparison || [] }
 }

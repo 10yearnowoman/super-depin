@@ -19,6 +19,7 @@ def shared_sections(student, result):
     }
     payload = {
         'profile': profile,
+        'includeScript': True,
         'result': {
             'version': result.get('version', ''),
             'scores': result['scores'],

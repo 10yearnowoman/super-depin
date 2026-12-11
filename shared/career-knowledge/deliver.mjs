@@ -1,11 +1,12 @@
-import { buildCareerScript } from './script.mjs'
+import { buildCareerScript, refineScript, scriptHeadings } from './script.mjs'
 import { evaluateDelivery } from './quality.mjs'
 import { profileFromForm, runProbes } from './probes.mjs'
 
-export function deliverCareer(form = {}) {
+export function deliverCareer(form = {}, action = "reanalyze", previous = "") {
   const profile = profileFromForm(form)
   const probe = runProbes(profile)
-  const recommended = buildCareerScript(profile, probe)
+  const recommended = previous && ['warmer','professional','shorter'].includes(action)
+    ? refineScript(previous, action) : buildCareerScript(profile, probe)
   const quality = evaluateDelivery(recommended, probe, profile)
   const gateFailed = quality.gates.some(entry => entry.result !== '通过')
   const gaps = probe.logs.flatMap(log => log.gaps)
@@ -42,3 +43,15 @@ export function deliverCareer(form = {}) {
 }
 
 export { profileFromForm, runProbes }
+
+const fields = ['basicSituation','resumeText','goal','concern','teacherNotes','duration','focus','school','major','grade','city','direction','experience','question','scores']
+export function careerForm(form) {
+  return Object.fromEntries(fields.filter(key => Object.hasOwn(form,key)).map(key => [key, form[key]]))
+}
+export function careerInstruction(form, action) {
+  const titles = scriptHeadings(form.duration).join(' ')
+  return '请用自然中文给顾问写可以直接对学生说的话。逐字使用以下九个标题，每段单独换行：' + titles +
+    '。第六段要逐一比较学生提到的方向，结合任务、取舍、试做与职业记录编码；未命中明确写未检索到。第八段给出这周能做的任务和下周复盘方法。' +
+    '仅依据当前资料和报告。若提供原稿，保留事实和全部环节。本次操作：' +
+    ({shorter:'逐段精简', warmer:'更亲和',professional:'更专业',regenerate:'重写'}[action] || '生成逐字稿')
+}

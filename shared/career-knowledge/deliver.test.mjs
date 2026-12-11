@@ -43,6 +43,19 @@ describe('career delivery probes and nine segments', () => {
     }
   })
 
+  it('asks for specifics when a comparison lacks two options and handles choices in the revised goal', () => {
+    const unclear = deliverCareer({major:'计算机科学与技术', concern:'哪个方向更适合我？'})
+    expect(unclear.recommended_reply).toContain('缺少可以逐一比较')
+    passed(unclear.quality_review)
+    const updated = deliverCareer({
+      basicSituation:'意向方向：旧目标', goal:'软件开发和校园媒体', concern:'如何取舍？', duration:'25',
+    })
+    expect(updated.recommended_reply).not.toMatch(/旧目标|Librarians/)
+    expect(updated.recommended_reply).toContain('Journalists')
+    expect(updated.recommended_reply).toContain('Software Developers')
+    passed(updated.quality_review)
+  })
+
   it('keeps sales files on the sales whitelist and assessment files on career_script', async () => {
     const sales = await loadKnowledge('student_reply')
     const career = await loadKnowledge('career_script')

@@ -7,14 +7,103 @@
 <meta name="color-scheme" content="light" />
 <title>得聘职业发展测评｜DEPIN CAREER</title>
 <style>
-:root{--blue:#174CB8;--blue2:#0b307e;--ink:#17233c;--muted:#68778f;--line:#e4eaf3;--subtle:#f5f8fc;--white:#fff;--success:#1e8060;--radius:16px}
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:Inter,"SF Pro Display","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;color:var(--ink);background:#f6f8fc;font-size:15px;line-height:1.6;-webkit-font-smoothing:antialiased}button,input,select,textarea{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #85aaf2;outline-offset:2px}button:disabled{opacity:.45;cursor:not-allowed}.shell{min-height:100vh}.topbar{height:76px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 max(24px,calc((100vw - 1100px)/2));gap:16px}.brand{display:flex;align-items:center;gap:13px}.logo{width:38px;height:38px;border-radius:11px;background:var(--blue);color:#fff;display:grid;place-items:center;font-weight:900;font-size:19px;letter-spacing:-1px}.brand-title{font-size:17px;letter-spacing:.02em;font-weight:750}.brand-en{font-size:10px;color:#758298;letter-spacing:.19em;font-weight:700;margin-top:-3px}.container{max-width:890px;margin:0 auto;padding:46px 22px 90px}.eyebrow{font-size:11px;color:#4c71ad;letter-spacing:.18em;font-weight:800;text-transform:uppercase}.intro-hero{padding:32px 0 12px}.intro-hero h1{font-size:clamp(34px,5vw,54px);line-height:1.2;letter-spacing:-.06em;margin:16px 0 17px;font-weight:800}.lede{font-size:16px;color:#53647c;line-height:1.9;max-width:680px}.line-accent{height:4px;width:58px;border-radius:5px;background:#2467df}.intro-card{border:1px solid #dee6f2;border-radius:22px;background:white;box-shadow:0 18px 50px rgba(17,40,83,.04);padding:30px 32px;margin-top:28px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin:14px 0 27px}.stat{padding:4px 24px;border-right:1px solid var(--line)}.stat:first-child{padding-left:0}.stat:last-child{border:0}.stat strong{display:block;font-size:27px;line-height:1.2;letter-spacing:-.04em}.stat small{font-size:12px;color:#738196}.section-note{font-size:13px;color:#65748b;background:#f4f7fc;border:1px solid #e7edf5;border-radius:12px;padding:14px 17px;line-height:1.9}.btn{border:1px solid #d8e0eb;color:#34445f;background:#fff;padding:12px 20px;border-radius:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:45px;transition:.12s}.btn:hover{background:#f3f6fb}.btn-primary{background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:0 6px 18px rgba(23,76,184,.14)}.btn-primary:hover{background:#0b3e9c}.btn-plain{border:none;background:transparent;box-shadow:none;color:#5b6d86;padding:11px 14px}.actions{display:flex;align-items:center;gap:11px;flex-wrap:wrap;margin-top:24px}.fineprint{font-size:12px;color:#8995a6;margin-top:17px}.workflow{display:flex;gap:8px;margin:25px 0 25px;align-items:center}.step{flex:1;background:#fff;border:1px solid var(--line);border-radius:10px;padding:11px 13px;display:flex;align-items:center;gap:9px;min-width:0;color:#7a8799;font-size:12px;font-weight:700}.step b{width:20px;height:20px;display:grid;place-items:center;flex-shrink:0;font-size:10px;border-radius:6px;background:#eef2f7;color:#6e7f96}.step.active{background:#edf3ff;border-color:#b6ccf7;color:var(--blue)}.step.active b{background:var(--blue);color:white}.step.done{color:#296c59}.step.done b{background:#e5f5ee;color:#246c52}.card{border:1px solid #e0e7f0;background:#fff;border-radius:20px;padding:33px 37px;box-shadow:0 16px 42px rgba(21,49,89,.034)}.small-kicker{font-size:11px;letter-spacing:.13em;color:var(--blue);font-weight:850}.card h2{font-size:29px;line-height:1.35;letter-spacing:-.04em;margin:12px 0 8px}.desc{color:#708099;font-size:13px;margin:0 0 25px}.field-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}.field{display:flex;flex-direction:column;gap:8px;min-width:0}.field.full{grid-column:1/-1}.field label{font-size:12px;font-weight:750;color:#334764}.req{color:#d35063;margin-left:2px}.control{border:1px solid #d9e1ec;padding:12px 14px;border-radius:10px;outline:0;background:#fff;color:#1b2a45;min-height:47px;width:100%;box-shadow:0 1px 1px rgba(20,40,80,.02)}.control:focus{border-color:#588add;box-shadow:0 0 0 3px rgba(59,117,220,.1)}textarea.control{min-height:90px;resize:vertical}.separator{height:1px;background:var(--line);margin:28px 0}.profile-hint{color:#7b8aa0;font-size:12px;margin-top:10px}.msg{background:#fff0ef;border:1px solid #ffdbd7;padding:10px 12px;color:#b34141;border-radius:9px;font-size:12px;margin-top:14px;display:none}.msg.show{display:block}.progress-line{height:5px;background:#edf1f7;border-radius:20px;margin:20px 0 13px;overflow:hidden}.progress-fill{height:100%;width:0;background:var(--blue);border-radius:20px;transition:width .25s}.meta{display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:12px;color:#8490a3}.meta strong{color:var(--blue)}.question{padding:26px 0;border-bottom:1px solid #edf0f5}.question:last-child{border:none}.q-top{display:flex;align-items:start;gap:14px}.qno{font-size:12px;font-variant-numeric:tabular-nums;font-weight:700;color:#95a1b2;padding-top:4px;min-width:29px}.qtext{font-size:17px;font-weight:650;line-height:1.7;letter-spacing:-.01em;flex:1}.scale{display:grid;grid-template-columns:repeat(5,1fr);gap:9px;margin:18px 0 1px 43px}.option{border:1px solid #dde4ef;background:#fff;border-radius:10px;text-align:center;padding:13px 5px 11px;min-width:0;min-height:62px;display:flex;flex-direction:column;align-items:center;gap:7px;color:#72819b;cursor:pointer;user-select:none}.option:hover{border-color:#88a9e8;background:#f7faff}.option.chosen{color:#11449e;background:#edf4ff;border:1.5px solid #2865ca}.option .num{font-size:16px;font-weight:700;line-height:1.1}.option .cap{font-size:11px;white-space:nowrap}.pager{border-top:1px solid #e8edf6;margin-top:28px;padding-top:23px;display:flex;align-items:center;justify-content:space-between;gap:10px}.page-caption{font-size:12px;color:#7e8ba0}.review-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:22px 0}.review-cell{padding:19px;background:#f7f9fd;border:1px solid #e7edf7;border-radius:12px}.review-cell b{display:block;font-size:25px;letter-spacing:-.04em}.review-cell span{font-size:12px;color:#7d8ba0}.review-info{background:#f8faff;border-radius:13px;border:1px solid #e4eaf5;padding:19px;font-size:13px;line-height:2}.checkline{display:flex;gap:10px;align-items:flex-start;margin:22px 0;color:#53647e;font-size:13px}.checkline input{margin-top:5px;width:17px;height:17px;accent-color:var(--blue)}.code-panel{text-align:center;border:1px solid #dae8dc;background:#fff;border-radius:20px;padding:45px 20px}.check-round{width:55px;height:55px;background:#e3f7ed;border-radius:50%;display:grid;place-items:center;color:#238663;font-size:26px;margin:0 auto 20px}.codebox{background:#f0f5ff;color:#103e9a;font-size:clamp(12px,3.2vw,22px);letter-spacing:.06em;font-weight:850;border:1px dashed #a8c2f2;padding:17px 15px;border-radius:13px;margin:18px auto 8px;max-width:460px;font-variant-numeric:tabular-nums}.notice{font-size:12px;color:#8b6b2b;background:#fff9ed;border:1px solid #f3dfb1;padding:12px 16px;border-radius:10px;line-height:1.8;text-align:left;margin:24px auto 0;max-width:600px}.endnote{color:#7a8ba5;font-size:12px;margin-top:35px;text-align:center}.reset-inline{border:none;background:none;color:#77879a;font-size:12px;cursor:pointer;text-decoration:underline}.subprogress{margin-top:10px;display:flex;gap:6px}.subprogress>i{flex:1;height:4px;border-radius:8px;background:#e8edf5}.subprogress>i.done{background:#5684d0}.subprogress>i.current{background:#174cb8}.mini-status{font-size:11px;color:#66836d}.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:25px;background:#18376b;color:white;padding:11px 18px;border-radius:8px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 8px 25px #0002;z-index:999}.toast.visible{opacity:1}
-@media(max-width:720px){.topbar{height:66px;padding:0 18px}.brand-title{font-size:15px}.brand-en{font-size:8px}.container{padding:26px 15px 55px}.intro-hero{padding:19px 3px 8px}.intro-hero h1{font-size:35px}.lede{font-size:14px}.intro-card{padding:23px 21px}.stats{gap:0}.stat{padding:0 12px}.stat strong{font-size:23px}.stat small{font-size:10px}.workflow{gap:5px}.step{padding:9px 6px;gap:4px;flex-direction:column;align-items:center;text-align:center;font-size:10px}.step b{width:18px;height:18px}.card{padding:23px 19px;border-radius:16px}.card h2{font-size:24px}.field-grid{grid-template-columns:1fr;gap:16px}.field.full{grid-column:1}.scale{gap:5px;margin-left:0}.option{min-height:62px;padding:12px 0 8px;border-radius:8px;gap:8px}.option .cap{font-size:10px;letter-spacing:-.04em}.option .num{font-size:14px}.question{padding:21px 0}.q-top{gap:7px}.qno{min-width:27px}.qtext{font-size:16px}.review-grid{gap:7px}.review-cell{padding:12px}.review-cell b{font-size:22px}.pager{flex-wrap:wrap}.btn{padding:10px 14px}.fineprint{line-height:1.8}}
+*{box-sizing:border-box}
+:root{font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1d1d1f;background:#f5f5f7;--blue:#0069df;--gray:#69717c}
+body,h1,h2,p{margin:0}
+.topbar{padding:16px 5%;background:#ffffffde;border-bottom:1px solid #e6e8ec}
+.brand,.step,.workflow,.actions,.meta,.pager,.q-top,.checkline{display:flex;align-items:center;gap:10px}
+.brand{font-size:18px;font-weight:600}
+.logo,.check-round{display:grid;place-items:center;background:linear-gradient(145deg,#50b1ff,#0070ef 55%,#2453d7);color:white;width:34px;height:34px;border-radius:10px;font:700 23px/1 system-ui}
+.container{max-width:850px;margin:auto;padding:38px 24px 64px}
+button,input,textarea,select{font:inherit;color:inherit;border:0}
+button{cursor:pointer;transition:background .16s,transform .16s}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.45;cursor:default}
+.btn{background:#ebf3ff;color:var(--blue);border-radius:14px;padding:13px 22px;font-weight:550}
+.btn-primary,.chosen{background:var(--blue);color:white}
+.btn-primary:hover{background:#005bc6}
+.intro-hero,.code-panel{margin:5vh auto 0;max-width:600px;text-align:center}
+.intro-hero h1,.code-panel h1{font-size:clamp(34px,5vw,48px);letter-spacing:-.045em;line-height:1.3;margin:24px 0 10px}
+.lede,.desc,.page-caption,.meta,.code-panel p,.sub{color:var(--gray)}
+.symbol{width:104px;height:104px;position:relative;margin:auto}
+.symbol i{position:absolute;width:61%;height:84%;border-radius:70% 50%;transform:rotate(29deg);background:linear-gradient(140deg,#80d6ff,#086fff 85%);left:8%;top:0}
+.symbol i:nth-child(2){left:32%;top:16%;background:linear-gradient(155deg,#c2d0ff99,#4641e8e0)}
+.symbol i:nth-child(3){left:40%;top:15%;height:62%;background:linear-gradient(145deg,#fff9,#fff2);width:30%}
+.intro-card,.code-panel,.card{background:white;border-radius:26px;padding:36px;box-shadow:0 4px 22px #182b4d05}
+.intro-card{margin:32px auto;max-width:540px}
+.topic{display:flex;align-items:center;gap:14px;padding:16px 0;border-bottom:1px solid #edf0f4}
+.topic:first-child{padding-top:0}
+.topic b{display:block;font-size:17px;font-weight:600}
+.topic small{color:var(--gray);font-size:14px}
+.topic i{background:#e1f0ff;color:#006add;border-radius:14px;display:grid;place-items:center;width:46px;height:46px;font-size:22px}
+.topic:nth-child(2) i{color:#8854dc;background:#f1ebff}
+.topic:nth-child(3) i{color:#008267;background:#dcf6ef}
+.actions{margin:24px 0 0;justify-content:center}
+.actions .btn{width:100%;font-size:17px}
+.workflow{justify-content:center;gap:24px;margin:0 0 24px}
+.step{font-size:14px;color:var(--gray);gap:6px}
+.step b{background:#e4e7ee;border-radius:50%;display:grid;place-items:center;font-size:12px;width:22px;height:22px}
+.step.active{color:var(--blue);font-weight:600}
+.step.active b,.step.done b{background:var(--blue);color:white}
+h2{font-size:28px;letter-spacing:-.03em}
+.desc{font-size:15px;margin:4px 0 25px}
+.field-grid,.review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.full{grid-column:1/-1}
+.field label{display:block;font-size:14px;font-weight:550;margin-bottom:7px}
+.req,.msg{color:#b4232d}
+.control{width:100%;border-radius:12px;padding:13px;background:#f5f6f8;outline:none}
+.control:focus{box-shadow:0 0 0 3px #2181ff35}
+textarea.control{resize:vertical;min-height:92px}
+.meta,.pager{justify-content:space-between;font-size:14px}
+.pager{margin-top:26px}
+.progress-line{height:6px;background:#edf0f5;margin:10px 0 6px;border-radius:10px;overflow:hidden}
+.progress-fill{background:var(--blue);height:100%;transition:width .2s}
+.question{padding:24px 0;border-bottom:1px solid #eee}
+.q-top{align-items:baseline;font-weight:550;font-size:17px}
+.qno{color:var(--gray);font-size:14px}
+.scale{display:grid;grid-template-columns:repeat(5,1fr);gap:9px;margin-top:16px}
+.option{border-radius:14px;padding:10px 0;min-height:62px}
+.option:not(.chosen){background:#f5f6f8}
+.num,.cap{display:block}
+.num{font-weight:600}
+.cap{font-size:13px}
+.option:not(.chosen) .cap{color:#606873}
+.review-grid{grid-template-columns:repeat(3,1fr);gap:10px}
+.review-cell{border-radius:14px;background:#f4f7fc;padding:16px;text-align:center;font-size:14px}
+.review-cell b{display:block;font-size:21px;color:var(--blue)}
+.review-info{margin:24px 0;overflow-wrap:anywhere}
+.checkline{font-size:14px;color:#585e65;align-items:flex-start}
+.checkline input{width:19px;height:19px;flex-shrink:0;accent-color:var(--blue)}
+.codebox{font:600 clamp(15px,3vw,21px)/1.5 ui-monospace,monospace;background:#f2f6fd;color:#105fc7;border-radius:14px;padding:20px 4px;overflow-wrap:anywhere;margin-top:24px}
+.check-round{margin:auto;width:60px;height:60px;border-radius:50%;background:#dcf6ef;color:#008267;font-size:28px}
+.toast{opacity:0;position:fixed;bottom:25px;left:50%;transform:translateX(-50%);padding:10px 20px;border-radius:24px;background:#222;color:white;pointer-events:none}
+.visible{opacity:1}
+.msg.show{margin-top:12px;font-size:14px}
+@media(max-width:620px){
+  .container{padding:24px 12px 50px}
+  .card,.code-panel,.intro-card{padding:21px 16px;border-radius:20px}
+  .field-grid{grid-template-columns:1fr}
+  .workflow{gap:11px}
+  .step{font-size:12px;gap:3px}
+  .step b{font-size:10px;width:17px;height:17px}
+  .q-top{font-size:16px}
+  .scale{gap:4px}
+  .option{min-width:0;border-radius:10px}
+  .cap{font-size:clamp(10px,2.75vw,13px)}
+  .btn{padding:13px 11px}
+  .page-caption{font-size:12px}
+  .review-cell{font-size:12px;padding:14px 0}
+  .pager{flex-wrap:wrap}
+  .intro-hero{margin-top:2vh}
+  .intro-card{margin-top:22px}
+  .symbol{height:82px;width:82px}
+  .codebox{font-size:clamp(13px,3.7vw,17px)}
+}
 </style>
 </head>
 <body>
 <div class="shell">
-<header class="topbar"><div class="brand"><div class="logo">D</div><div><div class="brand-title">得聘 · 职业测评</div><div class="brand-en">DEPIN CAREER ASSESSMENT</div></div></div></header>
+<header class="topbar"><div class="brand"><div class="logo">D</div><div><div class="brand-title">得聘 · 职业测评</div></div></div></header>
 <main id="app" class="container" aria-live="polite"></main>
 </div><div id="toast" class="toast" role="status"></div>
 <script>
@@ -34,22 +123,35 @@ const SUBMISSION_ERRORS={assessment_service_unavailable:'服务器测评保存�
 function submissionErrorMessage(payload,status){const raw=payload?.error??payload?.detail??payload?.code;const code=typeof raw==='string'&&/^[a-z0-9_]{1,80}$/i.test(raw)?raw:'';if(code&&SUBMISSION_ERRORS[code])return `${SUBMISSION_ERRORS[code]}（HTTP ${status}）`;if(code)return `提交失败：${code}（HTTP ${status}）。答案仍保存在此设备，可点击重试。`;return `提交失败（HTTP ${status}）。答案仍保存在此设备，可点击重试。`}
 function setStage(stage){state.stage=stage;save();render();window.scrollTo({top:0,behavior:'instant'})}
 function steps(){const stages=['profile','test','review','complete'];const active=state.stage==='welcome'?-1:state.stage==='profile'?0:state.stage==='test'?1:state.stage==='review'?2:3;let labels=['学生资料','测评答题','核对提交','完成'];return `<nav class="workflow" aria-label="测评步骤">${labels.map((label,i)=>`<div class="step ${i===active?'active':''} ${i<active?'done':''}"><b>${i<active?'✓':i+1}</b><span>${label}</span></div>`).join('')}</nav>`}
-function wrapper(title,desc,content,kicker='PERSONAL ASSESSMENT'){return `${steps()}<section class="card"><div class="small-kicker">${kicker}</div><h2>${title}</h2><p class="desc">${desc}</p>${content}</section>`}
-const titleTag=(t)=>`<div class="eyebrow">${t}</div>`;
-function welcome(){return `<section class="intro-hero">${titleTag('DEPIN CAREER · 299职业规划配套测评')}<h1>认识自己，<br>从更清晰的方向开始。</h1><div class="line-accent"></div><p class="lede">这份测评将从职业兴趣、人格特质和工作价值观三个角度，帮助得聘职业规划顾问更好地了解你。结果不会在提交后直接展示，而将在一对一咨询中结合你的实际经历进行解读。</p></section><section class="intro-card"><div class="stats"><div class="stat"><strong>104</strong><small>道题目</small></div><div class="stat"><strong>20–30</strong><small>分钟参考时长</small></div><div class="stat"><strong>3</strong><small>个测评模块</small></div></div><div class="section-note">填写时请尽量根据真实情况选择，没有标准答案，也不需要迎合特定的职业形象。中途退出可以在当前设备继续填写。</div><div class="actions"><button class="btn btn-primary" id="start">${Object.keys(state.answers).length?'继续上次测评':'开始测评'} <span>→</span></button></div><div class="fineprint">未提交答案保存在此设备；提交后由服务器保存并计分。学生端提交成功后只显示访问码。</div></section>`}
+function wrapper(title,desc,content,kicker='PERSONAL ASSESSMENT'){return `${steps()}<section class="card"><h2>${title}</h2><p class="desc">${desc}</p>${content}</section>`}
+function welcome(){return `<section class="intro-hero">
+  <div class="symbol" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1>职业发展测评</h1><p class="lede">104 道题 · 约 20–30 分钟</p>
+</section>
+<section class="intro-card">
+  <div class="topic"><i>◎</i><div><b>职业兴趣</b><small>哪些事情让你愿意投入时间？</small></div></div>
+  <div class="topic"><i>◈</i><div><b>人格特质</b><small>你习惯怎样思考和协作？</small></div></div>
+  <div class="topic"><i>◇</i><div><b>工作价值观</b><small>选择一份工作时，你最看重什么？</small></div></div>
+  <div class="actions"><button class="btn btn-primary" id="start">${Object.keys(state.answers).length?'继续测评':'开始测评'}</button></div>
+</section>`}
 const grades=['大一','大二','大三','大四','研一','研二','研三','已毕业','其他'];
 const FIELD_MAX={name:40,school:100,major:100,grade:40,city:100,direction:200,experience:1200,question:1000};
 const FIELD_LABEL={name:'姓名',school:'院校',major:'专业',grade:'年级',city:'城市',direction:'意向方向',experience:'经历',question:'咨询问题'};
 function field(name,label,placeholder,type='text',required=false){const val=esc(state.profile[name]);const max=FIELD_MAX[name]||100;return `<div class="field ${['experience','question'].includes(name)?'full':''}"><label for="f_${name}">${label}${required?'<span class="req"> *</span>':''}</label>${type==='textarea'?`<textarea id="f_${name}" class="control" maxlength="${max}" placeholder="${esc(placeholder)}">${val}</textarea>`:type==='select'?`<select id="f_${name}" class="control"><option value="">请选择</option>${grades.map(g=>`<option value="${g}" ${val===g?'selected':''}>${g}</option>`).join('')}</select>`:`<input id="f_${name}" class="control" autocomplete="off" maxlength="${max}" placeholder="${esc(placeholder)}" value="${val}"/>`}</div>`}
 function prepareProfile(){const next={};for(const [key,limit] of Object.entries(FIELD_MAX)){const raw=state.profile[key]??'';if(typeof raw!=='string')return '学生资料格式不符合要求。答案仍保存在此设备。';next[key]=raw.trim();if([...next[key]].length>limit)return `${FIELD_LABEL[key]}超出${limit}字，请缩短后再提交。答案仍保存在此设备。`}state.profile=next;save();return ''}
 function answersOutOfRange(){return BANK.some(question=>{const value=state.answers[question.id];return !Number.isInteger(value)||value<1||value>5})}
-function profile(){return wrapper('先填写一点你的基本情况','这些信息帮助顾问结合你的真实背景解读测评结果，不用于直接给你贴职业标签。',`<div class="field-grid">${field('name','姓名或称呼','例如：黄同学','text',true)}${field('school','就读院校','例如：阿德莱德大学','text',true)}${field('major','当前专业','例如：商科 / 金融学','text',true)}${field('grade','当前年级','','select',true)}${field('city','意向发展城市','例如：北京、上海或海外')}${field('direction','目前感兴趣的方向','例如：银行 / 商业分析')}${field('experience','现有实习或项目经历','没有可填写“暂无”；也可以简单描述做过什么','textarea')}${field('question','这次最希望解决的问题','例如：不知道商科毕业后适合哪个岗位，也不确定实习怎么安排','textarea')}</div><div id="err" class="msg"></div><div class="separator"></div><div class="pager"><span class="page-caption">填写基本信息后开始104题测评</span><button id="profileNext" class="btn btn-primary">进入职业兴趣测评 →</button></div>`)}
+function profile(){return wrapper('个人资料','带 * 的项目为必填项。',`<div class="field-grid">${field('name','姓名或称呼','例如：黄同学','text',true)}${field('school','就读院校','例如：阿德莱德大学','text',true)}${field('major','当前专业','例如：商科 / 金融学','text',true)}${field('grade','当前年级','','select',true)}${field('city','意向发展城市','例如：北京、上海或海外')}${field('direction','目前感兴趣的方向','例如：银行 / 商业分析')}${field('experience','现有实习或项目经历','没有可填写“暂无”；也可以简单描述做过什么','textarea')}${field('question','这次最希望解决的问题','例如：不知道商科毕业后适合哪个岗位，也不确定实习怎么安排','textarea')}</div><div id="err" class="msg"></div><div class="separator"></div><div class="pager"><span class="page-caption"></span><button id="profileNext" class="btn btn-primary">进入职业兴趣测评 →</button></div>`)}
 function sectionQs(){return BANK.filter(q=>q.section===SEC[state.section].id)}
 function scaleLabels(){return state.section===0?['非常不喜欢','不喜欢','一般','喜欢','非常喜欢']:['非常不符合','不太符合','一般','比较符合','非常符合']}
 function sectionProgress(){const done=sectionQs().filter(q=>state.answers[q.id]!==undefined).length;return done}
-function test(){const s=SEC[state.section], qs=sectionQs(), maxPages=Math.ceil(qs.length/5), begin=state.page*5, group=qs.slice(begin,begin+5);const labels=scaleLabels();const questions=group.map((q,idx)=>`<article class="question" data-id="${q.id}"><div class="q-top"><span class="qno">${String(begin+idx+1).padStart(2,'0')}</span><div class="qtext">${esc(q.text)}</div></div><div class="scale" role="group" aria-label="${esc(q.text)}">${labels.map((txt,j)=>`<button type="button" aria-pressed="${state.answers[q.id]===j+1?'true':'false'}" data-answer="${q.id}" data-val="${j+1}" class="option ${state.answers[q.id]===j+1?'chosen':''}"><span class="num">${j+1}</span><span class="cap">${txt}</span></button>`).join('')}</div></article>`).join('');const total=Object.keys(state.answers).length;return wrapper(esc(s.label),`${s.subtitle}。${s.hint}`,`<div class="meta"><span>当前模块 <strong>${sectionProgress()} / ${s.n}</strong> 已作答</span><span>总进度 ${total} / 104</span></div><div class="progress-line"><div class="progress-fill" style="width:${Math.round(total/104*100)}%"></div></div><div class="subprogress">${Array.from({length:maxPages},(_,i)=>`<i class="${i<state.page?'done':i===state.page?'current':''}"></i>`).join('')}</div>${questions}<div id="err" class="msg"></div><div class="pager"><button id="prev" class="btn btn-plain">← 上一页</button><span class="page-caption">第 ${state.page+1} / ${maxPages} 页</span><button id="next" class="btn btn-primary">${state.section===2&&state.page===maxPages-1?'核对并提交 →':state.page===maxPages-1?'进入下一模块 →':'下一页 →'}</button></div>`,`SECTION 0${state.section+1} / 03`)}
-function review(){const total=Object.keys(state.answers).length;const ready=total===104&&hasRequiredProfile()&&state.consent;return wrapper('核对提交','你已经完成全部测评。正式提交后，学生端只显示访问码，不会展示职业倾向得分或职业推荐。',`<div class="review-grid">${SEC.map(s=>`<div class="review-cell"><b>${BANK.filter(q=>q.section===s.id&&state.answers[q.id]!==undefined).length}/${s.n}</b><span>${s.label}</span></div>`).join('')}</div><div class="review-info"><b>${esc(state.profile.name||'未填写')}</b><span style="color:#8490a4"> · </span>${esc(state.profile.school||'未填写')}<br>${esc(state.profile.major||'未填写')} · ${esc(state.profile.grade||'未填写')}<br><span style="color:#788aa0">${esc(state.profile.question||'你还没有填写本次咨询问题')}</span></div><label class="checkline"><input type="checkbox" id="consent" ${state.consent?'checked':''}/><span>我已阅读并同意得聘为本次职业规划服务保存我的个人资料、104题答案及测评结果，供顾问进行测评解读；学生页面只显示访问码。</span></label><div id="err" class="msg"></div><div class="pager"><button id="reviewBack" class="btn btn-plain">← 返回修改</button><button id="submit" class="btn btn-primary" ${ready?'':'disabled'}>提交测评并领取访问码 →</button></div>`) }
-function complete(){return '<section class="code-panel" style="margin-top:30px"><div class="check-round">✓</div><div class="eyebrow">ASSESSMENT COMPLETED</div><h1 style="font-size:30px;letter-spacing:-.03em;margin:13px 0 8px">测评已提交</h1><p style="color:#64738a;font-size:14px;max-width:530px;margin:0 auto;line-height:1.9">请将以下服务器签发的访问码发送给你的得聘职业规划顾问。</p><div class="codebox" id="doneCode">'+esc(state.code)+'</div><div class="actions" style="justify-content:center"><button class="btn btn-primary" id="copyCode">复制访问码</button><button class="btn btn-plain" id="reset">开始新的测评</button></div><p style="font-size:13px;color:#718098;margin:22px auto 0">测评结果仅供顾问在受保护的服务端查询，本页面不展示任何分数、标签或职业建议。</p></section>'}
+function test(){const s=SEC[state.section], qs=sectionQs(), maxPages=Math.ceil(qs.length/5), begin=state.page*5, group=qs.slice(begin,begin+5);const labels=scaleLabels();const questions=group.map((q,idx)=>`<article class="question" data-id="${q.id}"><div class="q-top"><span class="qno">${String(begin+idx+1).padStart(2,'0')}</span><div class="qtext">${esc(q.text)}</div></div><div class="scale" role="group" aria-label="${esc(q.text)}">${labels.map((txt,j)=>`<button type="button" aria-pressed="${state.answers[q.id]===j+1?'true':'false'}" data-answer="${q.id}" data-val="${j+1}" class="option ${state.answers[q.id]===j+1?'chosen':''}"><span class="num">${j+1}</span><span class="cap">${txt}</span></button>`).join('')}</div></article>`).join('');const total=Object.keys(state.answers).length;return wrapper(esc(s.label),`${s.hint}`,`<div class="meta"><span>当前模块 <strong>${sectionProgress()} / ${s.n}</strong> 已作答</span><span>总进度 ${total} / 104</span></div><div class="progress-line"><div class="progress-fill" style="width:${Math.round(total/104*100)}%"></div></div><div class="subprogress">${Array.from({length:maxPages},(_,i)=>`<i class="${i<state.page?'done':i===state.page?'current':''}"></i>`).join('')}</div>${questions}<div id="err" class="msg"></div><div class="pager"><button id="prev" class="btn btn-plain">← 上一页</button><span class="page-caption">第 ${state.page+1} / ${maxPages} 页</span><button id="next" class="btn btn-primary">${state.section===2&&state.page===maxPages-1?'核对并提交 →':state.page===maxPages-1?'进入下一模块 →':'下一页 →'}</button></div>`,`SECTION 0${state.section+1} / 03`)}
+function review(){const total=Object.keys(state.answers).length;const ready=total===104&&hasRequiredProfile()&&state.consent;return wrapper('核对提交','请确认个人资料。',`<div class="review-grid">${SEC.map(s=>`<div class="review-cell"><b>${BANK.filter(q=>q.section===s.id&&state.answers[q.id]!==undefined).length}/${s.n}</b><span>${s.label}</span></div>`).join('')}</div><div class="review-info"><b>${esc(state.profile.name||'未填写')}</b><span style="color:#8490a4"> · </span>${esc(state.profile.school||'未填写')}<br>${esc(state.profile.major||'未填写')} · ${esc(state.profile.grade||'未填写')}<br><span style="color:#788aa0">${esc(state.profile.question||'')}</span></div><label class="checkline"><input type="checkbox" id="consent" ${state.consent?'checked':''}/><span>我已阅读并同意得聘为本次职业规划服务保存我的个人资料、104题答案及测评结果，供顾问进行测评解读；学生页面只显示访问码。</span></label><div id="err" class="msg"></div><div class="pager"><button id="reviewBack" class="btn btn-plain">← 返回修改</button><button id="submit" class="btn btn-primary" ${ready?'':'disabled'}>提交测评</button></div>`) }
+function complete(){return `<section class="code-panel">
+  <div class="check-round">✓</div><h1>测评已完成</h1>
+  <p>请把访问码发给老师，获取后续测评。</p>
+  <div class="codebox" id="doneCode">${esc(state.code)}</div>
+  <div class="actions"><button class="btn btn-primary" id="copyCode">复制访问码</button></div>
+</section>`}
 function render(){el('app').innerHTML=state.stage==='welcome'?welcome():state.stage==='profile'?profile():state.stage==='test'?test():state.stage==='review'?review():complete();wire()}
 function err(txt){const o=el('err');if(o){o.textContent=txt;o.classList.add('show');o.scrollIntoView({block:'nearest',behavior:'smooth'})}else toast(txt)}
 function toast(txt){const t=el('toast');t.textContent=txt;t.classList.add('visible');clearTimeout(window.__toast);window.__toast=setTimeout(()=>t.classList.remove('visible'),1900)}
@@ -81,7 +183,7 @@ function wire(){if(state.stage==='welcome'){el('start').onclick=()=>setStage(Obj
     if(!response.ok)throw new Error(submissionErrorMessage(payload,response.status));
     if(typeof payload.access_code!=='string'||!payload.access_code.startsWith('DP-'))throw new Error('服务器未返回有效访问码，请使用原答卷重试。');
     state.code=payload.access_code;state.finishedAt=payload.submitted_at?new Date(Number(payload.submitted_at)*1000).toISOString():new Date().toISOString();
-    const studentName=state.profile.name;state.profile={...DEFAULT.profile,name:studentName};state.answers={};state.stage='complete';save();render();
+    state.profile={...DEFAULT.profile};state.answers={};state.stage='complete';save();render();
    }catch(error){
     submitting=false;const retry=el('submit');if(retry){retry.disabled=false;retry.textContent='重试提交并领取访问码 →'}
     if(error?.name==='AbortError')err('提交等待超过30秒，答案仍保存在此设备。服务器可能已经完成收卷；点击重试会沿用同一答卷编号，不会重复建档。');
@@ -90,7 +192,14 @@ function wire(){if(state.stage==='welcome'){el('start').onclick=()=>setStage(Obj
    }finally{window.clearTimeout(timeoutId)}
   };
  }
- if(state.stage==='complete'){el('copyCode').onclick=()=>{const code=state.code;const fallback=()=>{const t=document.createElement('textarea');t.value=code;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()};if(navigator.clipboard?.writeText)navigator.clipboard.writeText(code).then(()=>toast('已复制访问码')).catch(()=>{fallback();toast('已复制访问码')});else{fallback();toast('已复制访问码')}};el('reset').onclick=()=>{if(!confirm('重新开始会清除此设备上的问卷草稿并开启新测评；已提交记录不会被覆盖。继续吗？'))return;state=structuredClone(DEFAULT);state.submissionKey=newSubmissionKey();save();setStage('welcome')}}}
+ if(state.stage==='complete'){el('copyCode').onclick=()=>{const code=state.code;const fallback=()=>{const t=document.createElement('textarea');t.value=code;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()};if(navigator.clipboard?.writeText)navigator.clipboard.writeText(code).then(()=>toast('已复制访问码')).catch(()=>{fallback();toast('已复制访问码')});else{fallback();toast('已复制访问码')}}}}
+if(new URLSearchParams(location.search).get('new')==='1'){
+  history.replaceState(null,'',location.pathname)
+  if(state.stage==='complete' && confirm('已把上次的访问码发给老师？确定后将开始新测评。')){
+    state=structuredClone(DEFAULT)
+    save()
+  }
+}
 render();
 </script>
 </body>

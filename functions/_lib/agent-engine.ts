@@ -1,5 +1,5 @@
 import type { Env } from '../types'
-import { deliverCareer, profileFromForm, runProbes } from '../../shared/career-knowledge/deliver.mjs'
+import { careerForm, careerInstruction, deliverCareer, profileFromForm, runProbes } from '../../shared/career-knowledge/deliver.mjs'
 import { evaluateDelivery } from '../../shared/career-knowledge/quality.mjs'
 import { normalizeResult, type AgentAction, type AgentMode } from './schema'
 
@@ -128,18 +128,24 @@ function withProbe(raw: Record<string, unknown>, mode: AgentMode) {
 }
 
 export async function generateAgent(mode: AgentMode, form: Form, action: AgentAction, snapshot: unknown, env: Env, knowledgeText: string): Promise<{ result: Record<string, unknown>; demoMode: boolean }> {
-  if (action !== 'reanalyze' && snapshot && typeof snapshot === 'object') return { result: refine(snapshot as Record<string, unknown>, action, mode), demoMode: true }
+  if (mode === 'career_script') {
+    form = careerForm(form)
+    const original = (snapshot as Record<string, unknown> | undefined)?.recommended_reply
+    snapshot = typeof original === 'string' ? { recommended_reply: original } : undefined
+    knowledgeText += '\n' + careerInstruction(form, action)
+  }
+  if (mode !== 'career_script' && action !== 'reanalyze' && snapshot && typeof snapshot === 'object') return { result: refine(snapshot as Record<string, unknown>, action, mode), demoMode: true }
   const model = modelFor(env)
   const apiKey = apiKeyFor(env)
   if (!apiKey) {
-    const raw = mode === 'career_script' ? deliverCareer(form) : mode === 'product_consultation' ? mockProduct(form) : mockStudent(form)
+    const raw = mode === 'career_script' ? deliverCareer(form, action, String((snapshot as Form | undefined)?.recommended_reply || '')) : mode === 'product_consultation' ? mockProduct(form) : mockStudent(form)
     return { result: withProbe(raw, mode), demoMode: true }
   }
   const baseUrl = baseUrlFor(env)
   const careerBoundary = mode === 'career_script' ? '职业名称只能来自用户消息中的 probe_log。状态为 not_found、error 或 skipped 时不得补写该探头没有返回的职业。不得把检索顺序写成适合程度或总分。' : ''
   const prompt = `你是本地求职老师工作台的结构化输出引擎。任务模式：${mode}。严格遵守以下公开知识，只输出一个 JSON 对象，不输出 Markdown 代码围栏。JSON 必须包含以下字段：{"task_mode":"${mode}","internal_analysis":{"student_type":"字符串","current_stage":"字符串","core_need":"字符串","missing_information":["字符串"],"risk_flags":["字符串"],"reply_goal":"字符串","manual_review_required":true,"manual_review_reason":"字符串","product_fit":"字符串","quote_status":"字符串","service_scope":"字符串","key_limits":["字符串"]},"recommended_reply":"字符串","facts_used":["字符串"],"uncertain_items":["字符串"]}。必须提供 internal_analysis 对象和 recommended_reply 字符串；数组没有内容时返回空数组。不得编造学生经历、企业内部信息、录取概率或保证；不得在职业规划逐字稿中销售。${careerBoundary}\n${knowledgeText}`
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 20_000)
+  const timeout = setTimeout(() => controller.abort(), mode === 'career_script' ? 90_000 : 20_000)
   try {
     const probe = mode === 'career_script' ? runProbes(profileFromForm(form)) : null
     const response = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model, temperature: 0.2, stream: false, thinking: { type: 'disabled' }, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ form, probe_log: probe?.logs, snapshot: action === 'reanalyze' ? undefined : snapshot }) }] }), signal: controller.signal })

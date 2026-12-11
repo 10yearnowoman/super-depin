@@ -24,10 +24,10 @@ async function walk(target) {
 }
 
 const failures = []
-for (const route of ['functions/api/health.ts', 'functions/api/generate.ts', 'functions/api/preview.ts', 'functions/api/assessment/submit.ts', 'functions/api/customer/[[path]].ts', 'functions/api/customer/assessment/resolve.ts']) {
+for (const route of ['functions/api/delivery.ts', 'functions/api/health.ts', 'functions/api/generate.ts', 'functions/api/preview.ts', 'functions/api/assessment/submit.ts', 'functions/api/customer/[[path]].ts', 'functions/api/customer/assessment/resolve.ts']) {
   try { await fs.access(path.join(root, route)) } catch { failures.push(`缺少 Cloudflare Pages Function 路由：${route}`) }
 }
-for (const file of ['functions/_generated/build-meta.ts', 'database/003_assessment.sql', 'database/004_agent_access_attempts.sql', 'database/005_industry_reference.sql', 'wrangler.toml', '.github/workflows/pages-ci.yml']) {
+for (const file of ['functions/_generated/build-meta.ts', 'database/003_assessment.sql', 'database/004_agent_access_attempts.sql', 'database/005_industry_reference.sql', 'database/006_assessment_delivery.sql', 'wrangler.toml', '.github/workflows/pages-ci.yml']) {
   try { await fs.access(path.join(root, file)) } catch { failures.push(`缺少可追溯部署文件：${file}`) }
 }
 try {

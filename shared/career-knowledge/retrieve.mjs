@@ -62,7 +62,10 @@ function tokensIn(text) {
 export function retrieveField(field, text) {
   const source = String(text || '').trim()
   if (!source) return null
-  const grouped = tokensIn(source).map(token => ({ token, hits: hitsFor(token.en) })).filter(item => item.hits.length)
+  // Media collections is a library occupation, not a campus newsroom.
+  const newsroom = source.match(/校园媒体|校报|校刊|校园新闻/)
+  const tokens = newsroom ? [{ zh: newsroom[0], en: 'Journalist', source: 'newsroom-query' }] : tokensIn(source)
+  const grouped = tokens.map(token => ({ token, hits: hitsFor(token.en) })).filter(item => item.hits.length)
   if (!grouped.length) {
     return { field, text: source, evidence: [], occupations: [], truncated: false, status: 'not_found' }
   }
@@ -107,14 +110,38 @@ function capGroups(groups) {
   return next
 }
 
+function compareOptions(text) {
+  const segment = text.split(/[，。！？,?；\n]/).find(part => /还是|或是|或者|和|与|对比|相比|\bvs\.?\s/i.test(part))
+  if (!segment) return []
+  const options = segment.replace(/^(我想|我在|我该|我应该|纠结|想|选择|比较|对比|在|做|选)+/, '')
+    .replace(/(之间|哪个|哪一个|怎么|如何|哪个更好|该选|选哪个|做取舍).*$/, '')
+    .split(/还是|或是|或者|和|与|对比|相比|\bvs\.?\s/i)
+    .map(item => item.trim().replace(/^(选|做|去)/, '')).filter(Boolean)
+  return options.length === 2 && options.every(item => item.length <= 40) ? options : []
+}
+
 export function retrieveCareer(profile) {
+  const question = profile.question?.trim() || ''
+  const direction = profile.direction?.trim() || ''
+  const options = /取舍|比较|还是|哪个|哪一个|对比|\bvs\b/i.test(question + ' ' + direction)
+    ? [question, direction].map(compareOptions).find(pair => pair.length === 2) || [] : []
+  const choices = options.map((option, index) => retrieveField('choice' + (index + 1), option))
+
   const groups = [
+    ...choices,
+    !choices.length && retrieveField('question', question),
     retrieveField('major', profile.major),
     retrieveField('direction', profile.direction),
     retrieveField('experience', profile.experience),
   ].filter(Boolean)
   return {
     major: lookupMajor(profile.major),
+    comparison: choices.map(group => ({
+      label: group.text,
+      code: group.occupations[0]?.code,
+      title: group.occupations[0]?.title,
+      task: group.occupations[0]?.tasks[0],
+    })),
     groups: capGroups(groups.filter(group => group.status === 'found')),
     missed_fields: groups.filter(group => group.status === 'not_found').map(group => group.field),
   }

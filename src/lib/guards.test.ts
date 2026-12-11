@@ -8,6 +8,7 @@ describe('runtime output guards', () => {
   })
   it('keeps career scripts free of product sales terms', () => {
     expect(isCareerScriptClean('我们先总结方向，再布置一周行动任务。')).toBe(true)
+    expect(isCareerScriptClean('产品经理和销售经理的日常任务有什么区别？')).toBe(true)
     expect(isCareerScriptClean('您可以购买 299 元服务。')).toBe(false)
   })
   it('maps task mode labels', () => {
