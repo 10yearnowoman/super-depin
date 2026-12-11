@@ -24,7 +24,8 @@ export const onRequest: PagesFunction = async context => {
       resolve: code => resolveAssessment(db, cipher, secret, code, { corp_id: 'agent-workbench', user_id: 'agent-access-code-session' }),
       generate: async (form, action, script) => {
         const snapshot = { recommended_reply: script, internal_analysis: {} }
-        const generated = await generateAgent('career_script', form, action, snapshot, env, knowledgeFor('career_script').text)
+        const knowledge = await knowledgeFor('career_script', form)
+        const generated = await generateAgent('career_script', form, action, snapshot, env, knowledge.text)
         return generated.result
       },
     })

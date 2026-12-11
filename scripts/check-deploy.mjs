@@ -1,3 +1,5 @@
+import { agents } from '../shared/runtime-knowledge-manifest.mjs'
+import { readBundles } from './knowledge-source.mjs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -34,10 +36,16 @@ try {
   const studentPage = await fs.readFile(path.join(root, 'dist', 'assessment', 'index.html'), 'utf8')
   if (!studentPage.includes('/api/assessment/submit') || !studentPage.includes('学生页面只显示访问码')) failures.push('缺少原104题学生问卷静态页面或提交回执行为')
 } catch { failures.push('缺少 Cloudflare Pages 学生测评页面：dist/assessment/index.html') }
-try {
-  const generatedText = await fs.readFile(path.join(root, 'functions', '_generated', 'runtime-knowledge.ts'), 'utf8')
-  if (generatedText.includes('Generated placeholder') || !generatedText.includes('agent/system/identity.md')) failures.push('运行时知识未生成实际内容')
-} catch { failures.push('缺少实际生成的运行时知识文件：functions/_generated/runtime-knowledge.ts') }
+const { bundles } = await readBundles()
+for (const [mode, agent] of Object.entries(agents)) {
+  const filename = agent.name + '-knowledge.ts'
+  try {
+    const generated = await fs.readFile(path.join(root, 'functions', '_generated', filename), 'utf8')
+    if (!generated.endsWith('export default ' + JSON.stringify(bundles[mode], null, 2) + ' as const\n')) {
+      failures.push('知识库与当前原稿不一致 ' + filename)
+    }
+  } catch { failures.push('缺少知识库 ' + filename) }
+}
 for (const file of sensitiveFiles) {
   const absolute = path.join(root, file)
   try {

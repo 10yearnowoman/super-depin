@@ -6,7 +6,7 @@ function excerpt(text, n = 55) {
 }
 
 export function conversation(profile) {
-  const { direction, experience, question, city, major } = profile
+  const { direction, experience, question, city } = profile
   const { roles, routes } = brief(profile)
   const opening = question ? `你提到“${excerpt(question)}”。最近发生了什么，让你开始考虑这件事？`
     : direction ? `你在看${excerpt(direction)}，当初是哪件事让你对它有兴趣的？` : '今天聊完，你最希望自己能拿定哪个主意？'

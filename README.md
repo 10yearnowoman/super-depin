@@ -47,7 +47,7 @@
 
 ## Cloudflare Pages
 
-Pages Functions 路由包括 `GET /api/health`、`POST /api/generate`、`POST /api/assessment/submit` 与受得聘 Agent 会话保护的 `POST /api/customer/assessment/resolve`。学生问卷保留在 `/assessment`；构建时从原学生端源码同步，不重做题面。Pages Function 只保存新云端提交，学生回执不返回分数；本地历史 SQLite 不上传。构建前仍会从显式白名单生成 `functions/_generated/runtime-knowledge.ts`，不会在 Functions 中读取本地文件或使用 `process.env`。
+Pages Functions 路由包括 `GET /api/health`、`POST /api/generate`、`POST /api/assessment/submit` 与受得聘 Agent 会话保护的 `POST /api/customer/assessment/resolve`。学生问卷保留在 `/assessment`；构建时从原学生端源码同步，不重做题面。Pages Function 只保存新云端提交，学生回执不返回分数；本地历史 SQLite 不上传。构建时按入口生成三套独立资料，版本与恢复方式见[知识库说明](knowledge-base/README.md)。
 
 GitHub Private Repository 的分支、构建命令、输出目录、Secret 和本地/云端功能边界见 [CLOUDFLARE_DEPLOYMENT_READY.md](CLOUDFLARE_DEPLOYMENT_READY.md)。
 

@@ -35,7 +35,7 @@ const profiles = [
   },
 ]
 
-const bundle = fs.readFileSync(new URL('../functions/_generated/runtime-knowledge.ts', import.meta.url), 'utf8')
+const bundle = fs.readFileSync(new URL('../functions/_generated/career-knowledge.ts', import.meta.url), 'utf8')
 const cases = fs.readFileSync(new URL('../knowledge-base/assessment/counseling-cases/depin-adapted.jsonl', import.meta.url), 'utf8').trim().split('\n').map(line => JSON.parse(line))
 const manifest = JSON.parse(fs.readFileSync(new URL('../knowledge-base/assessment/counseling-cases/screen-manifest.json', import.meta.url), 'utf8'))
 const strategy = JSON.parse(fs.readFileSync(new URL('../knowledge-base/assessment/dialogue-strategy/psydt-strategy.json', import.meta.url), 'utf8'))

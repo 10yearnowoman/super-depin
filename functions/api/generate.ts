@@ -1,4 +1,6 @@
-import { parseContext, salesResult, explainSales, explanationInstruction } from '../../shared/sales.mjs'
+import { advisorInput, advisorInstruction, planningService } from '../../shared/advisor-context.mjs'
+import { buildMeta } from '../_generated/build-meta'
+import { parseContext, salesResult, explainSales } from '../../shared/sales.mjs'
 import type { PagesFunction } from '../types'
 import { requirePreview, rateLimit } from '../_lib/access'
 import { generateAgent, modelFor, ProviderError } from '../_lib/agent-engine'
@@ -83,7 +85,7 @@ export const onRequest: PagesFunction = async (context) => {
     if (!isAction(action)) throw new Error('生成操作不正确。')
     const form = cleanForm(body.form)
     const snapshot = action === 'reanalyze' ? undefined : body.snapshot
-    const knowledge = knowledgeFor(body.mode)
+    const knowledge = await knowledgeFor(body.mode, form)
     let modelError: string | null = null
     let generated: {result:Record<string,unknown>;demoMode:boolean}
     if (body.mode === 'career_script') {
@@ -92,12 +94,15 @@ export const onRequest: PagesFunction = async (context) => {
       generated.result.execution_mode = generated.demoMode ? 'demo' : 'real_model'
     } else {
       const catalog = await loadWorkbenchCatalog(context.env)
-      const rules = annotateCatalog(salesResult(body.mode, form, catalog.jobs, action, snapshot as Parameters<typeof salesResult>[4], catalog.templates), catalog)
+      const decision = annotateCatalog(salesResult(body.mode, form, catalog.jobs, action, snapshot as Parameters<typeof salesResult>[4], catalog.templates), catalog)
+      const rules = body.mode === 'product_consultation' ? planningService(form, knowledge, decision) : decision
       generated = { result: rules, demoMode: false }
       if (action === 'reanalyze' && context.env.DEEPSEEK_API_KEY?.trim()) {
         try {
+          const mode = body.mode
+          const instruction = advisorInstruction(mode, form, knowledge)
           generated = { result: await explainSales(rules, async brain => {
-            const explanation = await generateAgent(body.mode as 'student_reply' | 'product_consultation', {verified_sales_brain:brain,studentMessage:form.studentMessage}, 'reanalyze', undefined, context.env, explanationInstruction)
+            const explanation = await generateAgent(mode, advisorInput(mode, brain, form.studentMessage), 'reanalyze', undefined, context.env, instruction)
             return String(explanation.result.recommended_reply)
           }), demoMode: false }
           modelCallMade = true
@@ -108,7 +113,7 @@ export const onRequest: PagesFunction = async (context) => {
       }
     }
     console.info(JSON.stringify({ request_id: id, provider_status: modelCallMade ? 200 : null, provider_error_code: modelError, model: modelFor(context.env), duration_ms: Date.now() - started, model_call_made: modelCallMade }))
-    return json(context.request, context.env, 200, { ...generated.result, demo_mode: generated.demoMode, model_call_made: modelCallMade, ...(modelError ? { model_error: modelError } : {}), request_id: id })
+    return json(context.request, context.env, 200, { ...generated.result, knowledge_version: buildMeta.versions[body.mode], demo_mode: generated.demoMode, model_call_made: modelCallMade, ...(modelError ? { model_error: modelError } : {}), request_id: id })
   } catch (error) {
     const providerError = error instanceof ProviderError ? error : null
     console.error(JSON.stringify({ request_id: id, provider_status: providerError?.providerStatus ?? null, provider_error_code: providerError?.providerErrorCode ?? null, model: modelFor(context.env), duration_ms: Date.now() - started, model_call_made: false }))

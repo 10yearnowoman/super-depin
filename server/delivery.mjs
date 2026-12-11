@@ -62,7 +62,7 @@ export async function handleDelivery(req, res, provider) {
         }
       },
       generate: async (form, action, script) => provider.generate({
-        mode: 'career_script', form, action, knowledge: await loadKnowledge('career_script'),
+        mode: 'career_script', form, action, knowledge: await loadKnowledge('career_script', form),
         snapshot: { recommended_reply: script, internal_analysis: {} },
       }),
     })

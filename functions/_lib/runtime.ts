@@ -1,14 +1,13 @@
-import generated from '../_generated/runtime-knowledge'
+import { assembleKnowledge, filesFor, type RuntimeMode } from '../../shared/runtime-knowledge-manifest.mjs'
 
-export type RuntimeMode = 'student_reply' | 'product_consultation' | 'career_script'
-
-export function knowledgeFor(mode: RuntimeMode): { files: string[]; text: string } {
-  const modeFiles = generated.byMode[mode] || []
-  const fixed = mode === 'career_script' ? generated.careerFixed : generated.fixed
-  const unique = [...new Set([...fixed, ...modeFiles])]
-  return { files: unique, text: unique.map((file) => `\n--- ${file} ---\n${generated.files[file] || ''}`).join('\n') }
+const loaders = {
+  student_reply: () => import('../_generated/student-knowledge'),
+  product_consultation: () => import('../_generated/product-knowledge'),
+  career_script: () => import('../_generated/career-knowledge'),
 }
 
-export function productConfig() {
-  return generated.productConfig
+export async function knowledgeFor(mode: RuntimeMode, form: Record<string, unknown>) {
+  const { default: bundle } = await loaders[mode]()
+  if (bundle.mode !== mode) throw new Error('知识库入口不匹配')
+  return assembleKnowledge(filesFor(mode, form), bundle.documents)
 }
