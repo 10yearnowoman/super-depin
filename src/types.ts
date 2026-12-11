@@ -49,12 +49,12 @@ export type Result = {
   execution_mode?: string
   task_mode: TaskMode
   internal_analysis: Analysis
+  coach?: string
   recommended_reply: string
   facts_used: string[]
   uncertain_items: string[]
   demo_mode: boolean
   probe_log?: unknown
-  quality_review?: unknown
   execution_path?: string
   model_call_made?: boolean
   model_error?: string

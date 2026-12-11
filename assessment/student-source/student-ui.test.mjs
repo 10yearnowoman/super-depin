@@ -17,14 +17,14 @@ const profile = {
   question: '测试目标岗位',
 }
 
-function createPage(state, fetcher = async () => { throw new Error('Unexpected fetch') }, { disableRandomUUID = false, speedUpSubmissionTimeout = false } = {}) {
+function createPage(state, fetcher = async () => { throw new Error('Unexpected fetch') }, { disableRandomUUID = false, disableStructuredClone = false, speedUpSubmissionTimeout = false, newAssessment = false } = {}) {
   return new JSDOM(html, {
-    url: 'http://127.0.0.1/assessment',
+    url: 'http://127.0.0.1/assessment' + (newAssessment ? '?new=1' : ''),
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(window) {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-      window.structuredClone = globalThis.structuredClone
+      window.structuredClone = disableStructuredClone ? undefined : globalThis.structuredClone
       if (disableRandomUUID) Object.defineProperty(window.crypto, 'randomUUID', { value: undefined, configurable: true })
       if (speedUpSubmissionTimeout) {
         const originalSetTimeout = window.setTimeout.bind(window)
@@ -89,7 +89,7 @@ test('unsubmitted answers survive page reload on the same device', () => {
 })
 
 test('fallback submission key keeps the UUID format required by the server', () => {
-  const page = createPage(null, undefined, { disableRandomUUID: true })
+  const page = createPage(null, undefined, { disableRandomUUID: true, disableStructuredClone: true })
   page.window.document.getElementById('start').click()
   const saved = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
   assert.match(saved.submissionKey, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
@@ -113,7 +113,7 @@ test('failed network retry resends the same complete submission; success display
   }, async (url, init) => {
     calls += 1
     requests.push({ url, init, body: JSON.parse(init.body) })
-    if (calls === 1) throw new TypeError('Failed to fetch')
+    if (calls <= 2) throw new TypeError('Failed to fetch')
     return {
       ok: true,
       json: async () => ({ access_code: 'DP-ABCD-EFGH-JKLM-NPQR-STUV', submitted_at: 1793836800 }),
@@ -149,11 +149,10 @@ test('failed network retry resends the same complete submission; success display
 
   page.window.document.getElementById('submit').click()
   await waitFor(() => page.window.document.getElementById('doneCode')?.textContent === 'DP-ABCD-EFGH-JKLM-NPQR-STUV')
-  assert.equal(calls, 2)
-  assert.equal(requests[0].url, '/api/assessment/submit')
-  assert.equal(requests[1].url, '/api/assessment/submit')
+  assert.equal(calls, 3)
+  assert.ok(requests.every(request => request.url === '/api/assessment/submit'))
   assert.equal(requests[0].body.submission_key, key)
-  assert.deepEqual(requests[0].body, requests[1].body)
+  for (const request of requests.slice(1)) assert.deepEqual(requests[0].body, request.body)
   assert.equal(Object.keys(requests[0].body.answers).length, 104)
   assert.equal(requests[0].body.consent, true)
 
@@ -164,8 +163,12 @@ test('failed network retry resends the same complete submission; success display
   assert.equal(savedReceipt.stage, 'complete')
   assert.deepEqual(savedReceipt.answers, {})
   assert.equal(savedReceipt.code, 'DP-ABCD-EFGH-JKLM-NPQR-STUV')
-  page.window.document.getElementById('reset').click()
-  const restarted = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
+  assert.equal(savedReceipt.profile.name, '')
+  assert.equal(page.window.document.querySelectorAll('#app button').length, 1)
+  assert.equal(page.window.document.querySelector('#app button').id, 'copyCode')
+  const next = createPage(savedReceipt, undefined, {newAssessment:true})
+  const restarted = JSON.parse(next.window.localStorage.getItem(STORAGE_KEY))
+  next.window.close()
   assert.equal(restarted.stage, 'welcome')
   assert.equal(restarted.code, '')
   assert.notEqual(restarted.submissionKey, key)
@@ -211,7 +214,10 @@ test('submission disables duplicate clicks and shows a retryable Chinese error f
   assert.equal(button.textContent, '正在提交…')
   button.click()
   assert.equal(calls, 1)
-  resolveRequest({ ok: false, status: 503, json: async () => ({ error: 'assessment_service_unavailable' }) })
+  const unavailable = { ok: false, status: 503, json: async () => ({ error: 'assessment_service_unavailable' }) }
+  resolveRequest(unavailable)
+  await waitFor(() => calls === 2)
+  resolveRequest(unavailable)
   await waitFor(() => button.textContent.includes('重试提交'))
   assert.equal(button.disabled, false)
   assert.match(page.window.document.getElementById('err').textContent, /保存服务暂不可用.*HTTP 503/)
@@ -269,7 +275,7 @@ test('profile fields are trimmed before the length check and an over-long experi
     return { ok: true, status: 200, json: async () => ({ submitted_at: 1 }) }
   })
   page.window.document.getElementById('submit').click()
-  await waitFor(() => requests.length === 1 && page.window.document.getElementById('err')?.textContent.includes('有效访问码'))
+  await waitFor(() => requests.length === 2 && page.window.document.getElementById('err')?.textContent.includes('有效访问码'))
   assert.equal(requests[0].profile.name, '林同学')
   assert.equal(requests[0].profile.school, '测试大学')
   const trimmedDraft = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
@@ -302,4 +308,45 @@ test('an out-of-range answer does not submit and does not clear local answers', 
   assert.equal(saved.answers.R001, 6)
   assert.equal(Object.keys(saved.answers).length, 104)
   page.window.close()
+})
+
+test('a lost receipt is recovered with the original submission key while edits are paused', async () => {
+  const requests = []
+  let finishRetry
+  const draft = completeReviewState({ consent: true })
+  const page = createPage(draft, async (_url, init) => {
+    requests.push(JSON.parse(init.body))
+    if (requests.length === 1) {
+      return { ok: true, status: 200, json: async () => { throw new SyntaxError('Truncated JSON') } }
+    }
+    return new Promise(resolve => { finishRetry = resolve })
+  })
+  try {
+    const { document } = page.window
+    document.getElementById('submit').click()
+    assert.equal(document.getElementById('reviewBack').disabled, true)
+    assert.equal(document.getElementById('consent').disabled, true)
+    await waitFor(() => typeof finishRetry === 'function')
+    assert.equal(requests.length, 2)
+    assert.deepEqual(requests[0], requests[1])
+    assert.equal(requests[1].submission_key, draft.submissionKey)
+    finishRetry({ ok:true, status:200, json:async () => ({
+      access_code:'DP-ABCD-EFGH-JKLM-NPQR-STUV', submitted_at:'unavailable',
+    }) })
+    await waitFor(() => document.getElementById('doneCode')?.textContent === 'DP-ABCD-EFGH-JKLM-NPQR-STUV')
+    const receipt = JSON.parse(page.window.localStorage.getItem(STORAGE_KEY))
+    assert.equal(receipt.stage, 'complete')
+    assert.deepEqual(receipt.answers, {})
+    const reopened = createPage(receipt)
+    try {
+      assert.equal(reopened.window.document.getElementById('doneCode').textContent, receipt.code)
+      reopened.window.document.getElementById('copyCode').click()
+      await waitFor(() => reopened.window.document.getElementById('toast').textContent.includes('长按'))
+      assert.equal(reopened.window.getSelection().toString(), receipt.code)
+    } finally {
+      reopened.window.close()
+    }
+  } finally {
+    page.window.close()
+  }
 })

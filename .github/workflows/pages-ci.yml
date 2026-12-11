@@ -4,6 +4,7 @@ name: Pages CI
 # Push and pull_request never deploy.
 # workflow_dispatch can deploy a Preview alias only. Production is refused.
 # This workflow does not create Cloudflare resources or write Secrets.
+# A Preview deploy first applies database/006_assessment_delivery.sql to super-depin-assessment-preview.
 # preview-bindings only reads names and D1 ids. It does not print token or secret values.
 
 'on':
@@ -118,6 +119,35 @@ jobs:
           npm run build
           npm run check:deploy
           npm run check:pages-functions
+
+      - name: Apply delivery tables on the Preview database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          INFO="$(npx --yes wrangler@3.114.17 d1 info super-depin-assessment-preview --env preview --json)"
+          node --input-type=module -e '
+            const info = JSON.parse(process.argv[1])
+            const id = info.uuid || info.database_id || ""
+            if (id !== "4f97914f-60cb-4e48-bec7-a5776f9852b7") {
+              console.error("refusing to migrate: preview database id is " + id)
+              process.exit(1)
+            }
+            console.log("preview database confirmed")
+          ' "$INFO"
+          npx --yes wrangler@3.114.17 d1 execute super-depin-assessment-preview --env preview --remote --yes --file database/006_assessment_delivery.sql
+          TABLES="$(npx --yes wrangler@3.114.17 d1 execute super-depin-assessment-preview --env preview --remote --yes --json --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('assessment_delivery','assessment_delivery_versions') ORDER BY name")"
+          node --input-type=module -e '
+            const payload = JSON.parse(process.argv[1])
+            const rows = payload[0]?.results || []
+            const names = rows.map((row) => row.name).sort()
+            if (names.join() !== "assessment_delivery,assessment_delivery_versions") {
+              console.error("delivery tables missing after migration: " + names.join())
+              process.exit(1)
+            }
+            console.log("delivery tables present")
+          ' "$TABLES"
 
       - name: Deploy a Preview alias
         env:

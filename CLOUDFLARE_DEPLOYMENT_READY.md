@@ -48,8 +48,7 @@ React/Vite 的 Pages 默认组合也是 `npm run build` + `dist`，见 [Cloudfla
 - `dist/`：Vite 生成的静态前端资产（本地 Git 忽略，Pages 构建时生成）。
 - `functions/api/health.ts`、`functions/api/generate.ts`、`functions/api/preview.ts`：实际 HTTP 路由；其中 `/api/preview` 用于建立预览访问 Cookie。
 - `functions/_lib/` 与 `functions/types.ts`：校验、访问保护、限流、HTTP 响应、DeepSeek 调用和运行时类型。
-- `functions/_generated/runtime-knowledge.ts`：由 `node scripts/build-runtime-knowledge.mjs` 在构建前从显式白名单生成的公开知识包。
-- 运行时知识包中的公开 `agent/system/`、`agent/knowledge/`、`agent/examples/` 选定文件和 `agent/knowledge/public-product-config.json`。
+- `npm run build` 根据三个入口的资料清单生成 `functions/_generated/{student,product,career}-knowledge.ts` 和版本信息。
 
 运行时不会使用 Node 文件系统读取知识，也不会使用 `process.env` 读取密钥；模型调用通过 Pages `context.env.DEEPSEEK_API_KEY` 完成。
 

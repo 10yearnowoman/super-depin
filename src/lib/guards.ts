@@ -10,12 +10,6 @@ export function hasForbiddenClaim(text: string): boolean {
   return forbidden.some((term) => text.includes(term))
 }
 
-export function isCareerScriptClean(text: string): boolean {
-  const normalized = text.toLowerCase()
-  const forbiddenTerms = ['24800', '26800', '32800', '55800', '299 元', '购买', '签约', '促签', '产品', '报价', '付费', '销售']
-  return !forbiddenTerms.some((term) => normalized.includes(term))
-}
-
 export function modeLabel(mode: TaskMode): string {
   return ({
     student_reply: '回复学生',

@@ -1,0 +1,10 @@
+{
+  "source": "O*NET 31.0 RDF/XML, user-supplied db_31_0_rdfxml.zip",
+  "zip_sha256": "d8824907b1be1ef41c2cddda05a9e46a4615d2f76512830e1e4d2faf0b2754af",
+  "occupations": 1016,
+  "tasks": 18838,
+  "text_cards": 1016,
+  "code_title_mismatches": 0,
+  "scope": "Code and title parity only. Descriptions, tasks, ratings and relationships are not compared.",
+  "use": "RDF corroborates the existing O*NET 31.0 text index; U.S. occupational descriptions are not China hiring rules."
+}

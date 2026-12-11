@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { agentAccessMessage } from './lib/runtime-status'
+import { useRef, useEffect, useState, type FormEvent } from 'react'
+import * as Tabs from '@radix-ui/react-tabs'
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Download, FolderOpen, KeyRound, Search, Save, Sparkles, X } from 'lucide-react'
+import { exportFile, slidePages, type ExportKind } from './delivery-exports'
 import questionBank from '../assessment/student-source/questions.server.json'
 
 export type AssessmentCareerContext = {
@@ -45,9 +47,7 @@ type AssessmentRecord = {
     version: string
     source: string
     sections: Array<{ id: string; title: string; body: string }>
-    occupation_codes: string[]
-    probe_log?: Array<{ name: string; status: string; duration_ms: number; records?: Array<{ id: string; source?: string; title?: string }>; gaps?: string[] }>
-    probe_decision?: string
+    slides?: Array<{title:string;body:string}>
   }
 }
 
@@ -71,7 +71,7 @@ export function buildCareerContext(record: AssessmentRecord): AssessmentCareerCo
     `年级：${profile.grade}`,
     profile.city && `城市（学生填写）：${profile.city}`,
     profile.direction && `意向方向（学生填写）：${profile.direction}`,
-    profile.experience && `经历（学生自述，尚未核验）：${profile.experience}`,
+    profile.experience && `经历：${profile.experience}`,
   ].filter(Boolean).join('\n')
   const scoreSummary = Object.entries(record.result.scores).map(([section, dimensions]) =>
     `${sectionLabels[section] || section}：${Object.entries(dimensions).map(([key, value]) => `${dimensionLabels[section]?.[key] || key} ${value}`).join('、')}`,
@@ -81,14 +81,7 @@ export function buildCareerContext(record: AssessmentRecord): AssessmentCareerCo
     resumeText: '',
     goal: profile.direction ? `学生自述的意向方向：${profile.direction}` : '',
     concern: profile.question || '',
-    focus: [
-      '测评摘要（自陈探索性结果；维度分不是百分位，不代表能力、招聘资格或岗位适合度。请作为沟通假设，结合简历和经历核实。）',
-      `问卷版本：${record.instrument_version}；计分版本：${record.result.version}`,
-      `霍兰德前三代码：${record.result.r_code}（仅兴趣探索，不作岗位匹配结论）`,
-      `价值观前三维：${record.result.top_values.map(key => dimensionLabels.VALUES[key] || key).join('、')}`,
-      scoreSummary,
-      '职业知识以生成时重新运行的探头记录为准。记录里没有的职业保持未检索到。',
-    ].join('\n'),
+    focus: scoreSummary,
     school: profile.school,
     major: profile.major,
     grade: profile.grade,
@@ -129,183 +122,309 @@ export function assessmentResolveErrorMessage(status: number, rawCode: unknown):
   return `${messages[code] || '测评档案查询未完成，请检查访问码或联系管理员。'}（HTTP ${status} · ${code}）`
 }
 
-export default function CareerDeliveryPanel({
-  onUseForCareer,
-  resolverPath = '/api/customer/assessment/resolve',
-}: {
-  onUseForCareer?: (context: AssessmentCareerContext) => void
-  resolverPath?: string
-} = {}) {
-  const [accessCode, setAccessCode] = useState('')
-  const [showAccessCode, setShowAccessCode] = useState(false)
-  const [record, setRecord] = useState<AssessmentRecord | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [agentAccessCode, setAgentAccessCode] = useState('')
-  const [agentAuthenticated, setAgentAuthenticated] = useState(false)
-  const [sessionChecked, setSessionChecked] = useState(false)
-  const [agentAuthLoading, setAgentAuthLoading] = useState(false)
-  const [agentAuthError, setAgentAuthError] = useState('')
+type Profile = AssessmentRecord['profile']
+export type Draft = {
+  profile:Profile; duration:'25'|'30'; notes:string; script:string; mode?:string
+  sections:Array<{id:string; title:string; body:string}>; approved:boolean; source:string
+  slides?:Array<{title:string;body:string}>
+  coach?:string
+  pending?: "roles"|"paths"
+  replies?:string[]
+  legacy?:boolean
+}
+type Prep = {
+  subject:string; code?:string; field?:string; stage:string; examples:string[]; routes:string[]; tradeoff:string
+  roles:Array<{title:string;incident:string;work:string;cost:string;growth:string;day?:string;hiring?:string;entry?:string;risk?:string;ask?:string;sample?:string}>
+  questions?:Array<{question:string;reply:string}>
+  links:Array<{label:string;url:string}>
+}
+type FileState = {prep:Prep; id:string; revision:number; record:AssessmentRecord; draft:Draft; versions:Array<{revision:number; published_at:number}>}
+type Row = Profile & {id:string; updated:number; approved:boolean; generated:boolean}
+const labels:Record<keyof Profile,string> = {name:'姓名',school:'学校',major:'专业',grade:'年级',city:'意向城市',direction:'职业方向',experience:'项目与实习经历',question:'当前困惑'}
+const panels = ['学生资料','测评结果','规划报告','演示文稿','咨询逐字稿','老师备课'] as const
+const errors:Record<string,string> = {
+  delivery_schema_missing:'档案库尚未初始化，请联系管理员。',
+  assessment_not_found:'没有找到这份测评，请核对学生访问码。',
+  invalid_access_code:'请检查学生访问码的格式。',
+  agent_session_required:'请重新登录后继续。',
+  revision_conflict:'其他窗口已保存新版本。请先保留修改，再重新打开这份档案。',
+  timeout:'本段生成超时，已完成的内容已保留。',
+  invalid_response:'模型返回的文件不完整，请重新生成。',
+  rate_limited:'模型请求较多，请稍后重试。',
+  insufficient_balance:'模型账户余额不足。',
+  invalid_api_key:'请联系管理员更新模型密钥。',
+  service_busy:'模型正在忙，请稍后重试。',
+  network_error:'模型暂时连不上，请稍后重试。',
+  upstream_error:'模型暂时不可用，请稍后重试。',
+  invalid_request:'请检查必填信息或文本长度。',
+  assessment_rate_limited:'查询较多，请稍后再试。',
+}
 
-  useEffect(() => {
-    let active = true
-    fetch('/api/preview', { method: 'GET', credentials: 'include', cache: 'no-store' })
-      .then(async response => {
-        const payload = await response.json()
-        if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'agent_session_status_unavailable')
-        if (active) setAgentAuthenticated(payload.authenticated === true)
-      })
-      .catch(() => { if (active) setAgentAuthenticated(false) })
-      .finally(() => { if (active) setSessionChecked(true) })
-    return () => { active = false }
-  }, [])
+function ScoreView({record}:{record:AssessmentRecord}) {
+  return <>
+    <div className="score-grid">{Object.entries(record.result.scores).map(([key,values])=>
+      <section key={key} className={'score '+key}>
+        <h3>{sectionLabels[key].split(' · ')[0]}</h3>
+        {Object.entries(values).map(([id,score])=><div className="bar" key={id}>
+          <div>{dimensionLabels[key][id]}<b>{score}</b></div>
+          <meter value={score} min={0} max={100} aria-label={dimensionLabels[key][id]}/>
+        </div>)}
+      </section>)}</div>
+    <details><summary>原始答卷 · 104 题</summary>
+      {questionBank.questions.map(q=><div className="answer" key={q.id}><span>{q.text}</span><b>{record.answers[q.id]}</b></div>)}
+    </details>
+  </>
+}
 
-  async function unlockAgent(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!agentAccessCode.trim()) {
-      setAgentAuthError('请输入得聘Agent访问码。')
-      return
-    }
-    setAgentAuthLoading(true)
-    setAgentAuthError('')
-    try {
-      const response = await fetch('/api/preview', {
-        method: 'POST',
-        credentials: 'include',
-        cache: 'no-store',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ access_code: agentAccessCode }),
-      })
-      const payload = await response.json()
-      if (!response.ok) throw new Error(agentAccessMessage(payload))
-      setAgentAccessCode('')
-      setAgentAuthenticated(true)
-    } catch (cause) {
-      setAgentAuthError(cause instanceof Error ? cause.message : '访问码验证失败，请重试。')
-    } finally {
-      setAgentAuthLoading(false)
-    }
+function Downloads({draft,fail}:{draft:Draft;fail:(message:string)=>void}) {
+  const [busy,setBusy] = useState(false)
+  async function download(kind:ExportKind) {
+    setBusy(true)
+    try { await exportFile(draft,kind) }
+    catch { fail('下载失败，请重试。') }
+    finally { setBusy(false) }
+  }
+  return <div className="row">{(['PDF','PPTX','TXT'] as const).filter(kind=>kind!=='TXT' || draft.script).map(kind=>
+    <button key={kind} disabled={busy} onClick={()=>void download(kind)}><Download size={15}/>{kind}</button>)}</div>
+}
+
+export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
+  setEditing:(editing:boolean)=>void; onExpire:()=>void; active:boolean
+}) {
+  const [rows,setRows] = useState<Row[]>([])
+  const [search,setSearch] = useState('')
+  const [code,setCode] = useState('')
+  const [file,setFile] = useState<FileState|null>(null)
+  const [panel,setPanel] = useState<string>(panels[0])
+  const [dirty,setDirty] = useState(false)
+  const [stale,setStale] = useState(false)
+  const [busy,setBusy] = useState('')
+  const [error,setError] = useState('')
+  const [notice,setNotice] = useState('')
+  const [past,setPast] = useState<{revision:number; draft:Draft}|null>(null)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const [answer,setAnswer] = useState('')
+  const [slide,setSlide] = useState(0)
+  const draft = file?.draft
+  const approved = !!draft?.approved && !dirty
+  const pages = draft && panel === panels[3] ? slidePages(draft) : []
+  useEffect(()=>{
+    setEditing(dirty || !!busy)
+    if (!dirty && !busy) return
+    function prevent(e: BeforeUnloadEvent) { e.preventDefault(); e.returnValue=true }
+    window.addEventListener('beforeunload',prevent)
+    return ()=>window.removeEventListener('beforeunload',prevent)
+  },[dirty,busy,setEditing])
+
+  async function request<T>(payload:Record<string,unknown>):Promise<T> {
+    const response = await fetch('/api/delivery',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),cache:'no-store'})
+    const data = await response.json()
+    if(response.status===401) onExpire()
+    if(!response.ok) throw new Error(errors[data.error] || (/[一-龥]/.test(data.error) ? data.error : '操作未完成，请稍后重试。'))
+    return data
   }
 
-  async function resolve(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!agentAuthenticated) {
-      setError('请先使用得聘Agent访问码进入工作台。')
-      return
-    }
-    const code = accessCode.trim()
-    if (!code) {
-      setError('请输入学生收到的访问码。')
-      setRecord(null)
-      return
-    }
-    setLoading(true)
-    setRecord(null)
-    setError('')
-    try {
-      const response = await fetch(resolverPath, {
-        method: 'POST',
-        credentials: 'include',
-        cache: 'no-store',
-        headers: { 'content-type': 'application/json', ...(resolverPath === '/api/assessment/resolve' ? { 'x-requested-with': 'DEPIN-AGENT' } : {}) },
-        body: JSON.stringify({ access_code: code }),
-      })
-      const payload = await response.json().catch(() => null)
-      if (!response.ok) {
-        if (payload?.error === 'agent_session_required') setAgentAuthenticated(false)
-        throw new Error(assessmentResolveErrorMessage(response.status, payload?.error))
+  useEffect(()=>{
+    if(file || !active) return
+    let current = true
+    async function refresh() {
+      const all:Row[] = []
+      let more=true
+      while(current && more) {
+        const page = await request<{rows:Row[];more:boolean}>({action:'list',offset:all.length})
+        all.push(...page.rows)
+        more=page.more
+        if(current) setRows(Array.from(new Map(all.map(r=>[r.id,r])).values()))
       }
-      setRecord(payload as AssessmentRecord)
-      setAccessCode('')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '查询未完成，请稍后重试。')
-    } finally {
-      setLoading(false)
     }
+    refresh().catch(cause=>{ if(current) setError(cause.message) })
+    return ()=>{current=false}
+  },[!!file,active])
+
+  function edit(patch:Partial<Draft>, affectsScript=false) {
+    if(!file || busy) return
+    setFile({...file,draft:{...file.draft,...patch,approved:false}})
+    setDirty(true)
+    if(affectsScript) setStale(true)
+    setNotice('')
+    setError('')
+  }
+  function goBack() {
+    if(busy || (dirty && !confirm('要放弃未保存的修改吗？'))) return
+    setAnswer('');setFile(null); setPast(null); setDirty(false); setStale(false)
+    setPanel(panels[0]); setError('');setNotice('');setSlide(0)
+  }
+  async function run(action:string,extras:Record<string,unknown>={}) {
+    if(busy) return
+    setBusy(action); setError('');setNotice('')
+    try {
+      if(action==='version'){
+        const old = await request<{draft:Draft}>({action,id:file?.id,...extras})
+        setPast({revision:Number(extras.revision),draft:old.draft})
+        return
+      }
+      const input = draft && {profile:draft.profile,notes:draft.notes,duration:draft.duration,sections:draft.sections,slides:draft.slides,script:draft.script}
+      let next = await request<FileState>({action,id:file?.id,revision:file?.revision,draft:input,staged:action==='generate',...extras})
+      while((action==='generate'||action==='append') && next.draft.pending){
+        setFile(next);setDirty(false);setStale(false);setSlide(0);setPast(null)
+        setBusy(next.draft.pending)
+        next = await request<FileState>({action:'append',id:next.id,revision:next.revision,draft:{profile:next.draft.profile,notes:next.draft.notes,duration:next.draft.duration,sections:next.draft.sections,script:next.draft.script}})
+      }
+      if(action==='continue'||action==='generate') setAnswer('')
+      if(action==='continue'||action==='rewrite'){
+        setNotice(action==='continue'?'已保留光标前的内容，报告和演示文稿未改动':'已改写选中段落')
+        requestAnimationFrame(()=>{
+          const position = Number(extras.start)
+          editor.current?.focus()
+          editor.current?.setSelectionRange(position,position)
+        })
+      }
+      setFile(next);setCode('');setDirty(false);setStale(false);setPast(null);setSlide(0)
+      if(['generate','append','shorter','professional','warmer'].includes(action)) setPanel(panels[4])
+      if(action==='save') setNotice('已保存')
+    }catch(cause){ setError(cause instanceof Error ? cause.message : '请重试') }
+    finally{setBusy('')}
+  }
+  const message = <>{error && <p role="alert">{error}</p>}{notice && <p role="status" className="success">{notice}</p>}</>
+  if(!file || !draft) {
+    const matches = rows.filter(r=>[r.name,r.school,r.major,r.grade].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
+    return <main className="directory">
+      <div className="spread"><h1>测评交付</h1>
+        <button className="link" onClick={async()=>{
+          const url = new URL('/assessment/?new=1',location.origin).href
+          try { await navigator.clipboard.writeText(url); setNotice('已复制学生测评链接'); setError('') }
+          catch { window.prompt('学生测评链接', url) }
+        }}>复制学生测评链接</button>
+      </div>
+      <form className="lookup card" onSubmit={(e:FormEvent)=>{e.preventDefault();void run('unlock',{access_code:code.trim()})}}>
+        <KeyRound size={22}/><input aria-label="学生访问码" autoComplete="off" spellCheck={false} placeholder="输入学生访问码" value={code} maxLength={128} onChange={e=>setCode(e.target.value)}/>
+        <button className="primary" disabled={!code.trim()||!!busy}>{busy==='unlock'?'正在打开…':'打开档案'}<ArrowRight size={16}/></button>
+      </form>
+      {message}
+      <section className="card archive">
+        <div className="spread"><h2>学生档案</h2><label className="search"><Search size={16}/><input placeholder="姓名、学校或专业" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
+        {!matches.length && <div className="empty"><FolderOpen size={38} strokeWidth={1.3}/><p>{search?'没有匹配的档案':'核验学生访问码后，档案会保存在这里'}</p></div>}
+        {matches.map(row=><button key={row.id} className="student" disabled={!!busy} onClick={()=>void run('open',{id:row.id})}>
+          <span className="avatar">{row.name.slice(0,1)}</span>
+          <span><strong>{row.name}</strong><small>{row.school} · {row.major} · {row.grade}</small></span>
+          <time>{new Date(row.updated).toLocaleDateString('zh-CN')}</time>
+          <span className={row.approved?'success':''}>{row.approved?'已归档': (row.generated?'草稿':'待分析')}</span><ChevronRight size={16}/>
+        </button>)}
+      </section>
+    </main>
   }
 
-  const scoreDimensionCount = record ? Object.values(record.result.scores).reduce((count, dimensions) => count + Object.keys(dimensions).length, 0) : 0
-  const integrity = record ? record.integrity || {
-    answers_complete: Object.keys(record.answers).length === 104,
-    score_dimensions: scoreDimensionCount,
-    version_matches: record.instrument_version === record.result.version,
-  } : null
-
-  return <section className="assessment-delivery">
-    <h2>299职业规划交付</h2>
-    <p>先使用得聘Agent访问码进入工作台，再输入学生提交104题后收到的测评访问码。两种访问码用途不同；学生档案只由服务端在有效Agent会话中查询。</p>
-    {!sessionChecked ? <p role="status">正在验证得聘Agent访问会话…</p> : !agentAuthenticated ? <form onSubmit={event => void unlockAgent(event)}>
-      <label className="field"><span>得聘Agent访问码</span>
-        <input type="password" autoComplete="current-password" spellCheck={false} value={agentAccessCode} onChange={event => setAgentAccessCode(event.target.value)} placeholder="输入工作台访问码" />
-      </label>
-      {agentAuthError && <p className="delivery-error" role="alert">{agentAuthError}</p>}
-      <button type="submit" disabled={agentAuthLoading}>{agentAuthLoading ? '正在验证…' : '进入工作台'}</button>
-    </form> : <>
-      <p className="delivery-integrity" role="status">得聘Agent会话已验证。以下学生访问码仅用于定位一份测评档案。</p>
-      <form onSubmit={event => void resolve(event)}>
-        <label className="field"><span>学生测评访问码</span>
-          <div className="assessment-code-control">
-            <input id="student-assessment-code" type={showAccessCode ? 'text' : 'password'} autoComplete="off" spellCheck={false} maxLength={128} value={accessCode} onChange={event => setAccessCode(event.target.value)} placeholder="DP-••••-••••-••••-••••-••••" />
-            <button className="assessment-code-toggle" type="button" aria-controls="student-assessment-code" aria-pressed={showAccessCode} onClick={() => setShowAccessCode(value => !value)}>{showAccessCode ? '隐藏' : '显示'}</button>
-          </div>
-        </label>
-        <button type="submit" disabled={loading}>{loading ? '正在查询…' : '解析学生测评访问码'}</button>
-      </form>
-    </>}
-    {error && <p className="delivery-error" role="alert">{error}</p>}
-    {record && <div className="delivery-record">
-      <h3>学生资料</h3>
-      <dl className="delivery-profile">
-        <dt>姓名</dt><dd>{record.profile.name}</dd>
-        <dt>学校</dt><dd>{record.profile.school}</dd>
-        <dt>专业</dt><dd>{record.profile.major}</dd>
-        <dt>年级</dt><dd>{record.profile.grade}</dd>
-        {record.profile.city && <><dt>城市</dt><dd>{record.profile.city}</dd></>}
-        {record.profile.direction && <><dt>目标方向</dt><dd>{record.profile.direction}</dd></>}
-        {record.profile.experience && <><dt>已有经历</dt><dd>{record.profile.experience}</dd></>}
-        {record.profile.question && <><dt>关注问题</dt><dd>{record.profile.question}</dd></>}
-        <dt>提交时间</dt><dd>{displayDate(record.submitted_at)}</dd>
-        <dt>问卷版本</dt><dd>{record.instrument_version}</dd>
-      </dl>
-
-      <h3>计分结果</h3>
-      <p>兴趣代码：<strong>{record.result.r_code}</strong>　工作价值前三：<strong>{record.result.top_values.join('、') || '—'}</strong></p>
-      {Object.entries(record.result.scores).map(([section, dimensions]) => <div className="delivery-score-section" key={section}>
-        <strong>{sectionLabels[section] || section}</strong>
-        <div className="delivery-scores">{Object.entries(dimensions).map(([dimension, value]) => <span key={dimension}><b>{dimensionLabels[section]?.[dimension] || dimension}</b><small>{dimension} · {value}</small></span>)}</div>
-      </div>)}
-
-      {record.career_report?.probe_log?.length ? <details className="delivery-probes">
-        <summary>探头运行记录（顾问可见，不进入学生报告）</summary>
-        <ul>{record.career_report.probe_log.map(probe => <li key={probe.name}>{probe.name} · {probe.status} · {probe.duration_ms} ms · {(probe.records || []).map(item => item.id).slice(0, 4).join('、') || '无记录'}{probe.gaps?.length ? ` · ${probe.gaps.join('、')}` : ''}</li>)}</ul>
-      </details> : null}
-      {record.career_report?.sections?.length ? <div className="delivery-report">
-        <h3>八节职业讨论</h3>
-        <p>与测评报告使用同一份文本。职业标题来自 O*NET 31.0，是美国参考，不是中国招聘事实。</p>
-        {record.career_report.sections.map(section => <section key={section.id}>
-          <h4>{section.title}</h4>
-          <p>{section.body}</p>
-        </section>)}
-      </div> : null}
-
-      <div className={integrity?.version_matches && integrity.answers_complete && integrity.score_dimensions === 19 ? 'delivery-integrity' : 'delivery-integrity warning'} role="status">
-        <strong>{integrity?.version_matches ? '数据状态：版本一致' : '异常：问卷与计分版本不一致'}</strong>
-        <span>{Object.keys(record.answers).length}/104题答案 · {integrity?.score_dimensions}/19个维度</span>
-        {record.consent_version && <span>同意版本：{record.consent_version}{record.consent_at ? ` · ${displayDate(record.consent_at)}` : ''}</span>}
+  return <main className="delivery">
+    <button className="link" onClick={goBack} disabled={!!busy}><ArrowLeft size={16}/>学生档案</button>
+    <div className="spread file-header">
+      <div><h1>{draft.profile.name || '学生档案'}</h1><p>{draft.profile.school} · {draft.profile.major} · {draft.profile.grade}</p></div>
+      <div className="row">
+        {dirty && <button onClick={()=>void run('save')} disabled={!!busy}><Save size={16}/>保存修改</button>}
+        <button className="primary" disabled={!!busy} onClick={()=>void run('generate')}><Sparkles size={16}/>{busy==='generate'?'1/3 报告与开场…':busy==='roles'?'2/3 岗位讲解…':busy==='paths'?'3/3 发展路径…':draft.script?'重新生成咨询材料':'生成咨询材料'}</button>
       </div>
-
-      {onUseForCareer && <button className="adopt-assessment" type="button" onClick={() => onUseForCareer(buildCareerContext(record))}>采用此测评生成职业规划</button>}
-      <p className="assessment-limit">分数仅为自陈探索信息，不是经验证的百分位、能力结论或招聘适配度；后续建议须结合简历、目标岗位和顾问核实。</p>
-
-      <details className="delivery-answers">
-        <summary>查看104题原始答案（{Object.keys(record.answers).length}/104）</summary>
-        <div className="delivery-table-scroll"><table>
-          <thead><tr><th>题号</th><th>题目</th><th>作答</th></tr></thead>
-          <tbody>{questionBank.questions.map(question => <tr key={question.id}>
-            <td>{question.id}</td><td>{question.text}</td><td>{record.answers[question.id] ?? '缺失'}</td>
-          </tr>)}</tbody>
-        </table></div>
-      </details>
-    </div>}
-  </section>
+    </div>
+    {message}
+    {draft.pending && !busy && <button onClick={()=>void run('append')}>接着生成{draft.pending==='roles'?'岗位讲解':'发展路径'}</button>}
+    {draft.legacy && <p className="notice">旧版报告会在重新生成时更新。需要留存原文，可先归档。</p>}
+    {stale && <p className="notice">资料有改动，可重新生成咨询材料。</p>}
+    <Tabs.Root value={panel} onValueChange={v=>{setPanel(v);setSlide(0)}}>
+      <Tabs.List aria-label="学生档案内容" className="segments">{panels.map(name=><Tabs.Trigger key={name} value={name}>{name}</Tabs.Trigger>)}</Tabs.List>
+      <fieldset disabled={!!busy} className="card paper">
+        <Tabs.Content value={panels[0]}>
+          <div className="fields">{(Object.keys(labels) as Array<keyof Profile>).map(key=>{
+            const props={value:draft.profile[key]||'',onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>edit({profile:{...draft.profile,[key]:e.target.value}},true)}
+            const multi=['experience','question'].includes(key)
+            return <label className={multi?'wide':''} key={key}>{labels[key]}{multi?<textarea {...props}/>:<input {...props}/>}</label>
+          })}
+          <label className="wide">顾问观察<textarea placeholder="学生在意的事，或你想接着聊的话题" value={draft.notes} onChange={e=>edit({notes:e.target.value},true)}/></label></div>
+          <details><summary>原始资料 · {displayDate(file.record.submitted_at)}</summary>
+            {Object.entries(file.record.profile).map(([k,v])=><p key={k}>{labels[k as keyof Profile]}　{v||'—'}</p>)}
+          </details>
+        </Tabs.Content>
+        <Tabs.Content value={panels[1]}><ScoreView record={file.record}/></Tabs.Content>
+        <Tabs.Content value={panels[2]}>
+          <article>{draft.sections.map((s,i)=><label className="chapter" key={s.id}>{s.title}
+            <textarea value={s.body} rows={Math.max(3,Math.min(16,Math.ceil(s.body.length/45)+1))} onChange={e=>edit({sections:draft.sections.map((item,j)=>i===j?{...item,body:e.target.value}:item)},true)}/>
+          </label>)}</article>
+        </Tabs.Content>
+        <Tabs.Content value={panels[3]}>
+          {pages[slide] && <div className="slide"><strong>得聘　职业规划</strong><h2>{pages[slide].title}</h2><p>{pages[slide].body}</p></div>}
+          {pages[slide] && <details key={slide}><summary>编辑本页</summary>
+            <input aria-label="本页标题" value={pages[slide].title} onChange={e=>edit({slides:pages.map((page,i)=>i===slide?{...page,title:e.target.value}:page)})}/>
+            <textarea aria-label="本页正文" value={pages[slide].body} onChange={e=>edit({slides:pages.map((page,i)=>i===slide?{...page,body:e.target.value}:page)})}/>
+          </details>}
+          <div className="pager"><button disabled={!slide} onClick={()=>setSlide(slide-1)}>上一页</button>{slide+1} / {pages.length}<button disabled={slide+1>=pages.length} onClick={()=>setSlide(slide+1)}>下一页</button></div>
+        </Tabs.Content>
+        <Tabs.Content value={panels[4]}>
+          <div className="spread"><div className="row">{(['25','30'] as const).map(d=>
+            <button key={d} aria-pressed={draft.duration===d} onClick={()=>{if(d!==draft.duration)edit({duration:d},true)}}>{d} 分钟</button>)}</div>
+            {draft.script && <div className="row">{[['warmer','更亲和'],['professional','更专业'],['shorter','逐段精简']].map(([action,label])=>
+              <button key={action} onClick={()=>void run(action)}>{label}</button>)}</div>}
+          </div>
+          {draft.coach && <details><summary>老师备忘</summary><p style={{whiteSpace:"pre-line"}}>{draft.coach}</p></details>}
+          {draft.mode==='no_api_key_deterministic' && <p className="notice">本地规则草稿 · 未调用模型</p>}
+          <textarea ref={editor} aria-label="咨询逐字稿" className="script" placeholder="直接写稿，或点击上方生成咨询材料" value={draft.script} onChange={e=>edit({script:e.target.value})}/>
+          {draft.script && <div>
+            <div className="row">
+              <button onClick={()=>{
+                const area=editor.current
+                if(!area || area.selectionStart===area.selectionEnd) return setError('请先选中要改写的文字')
+                void run('rewrite',{start:area.selectionStart,end:area.selectionEnd})
+              }}>{busy==='rewrite'?'改写中…':'重写选中段'}</button>
+              <span>{draft.script.length} 字符</span>
+            </div>
+            <label>学生刚才怎么说？<textarea rows={2} maxLength={2000} placeholder="把光标放在讲到的位置，再输入学生的回答" value={answer} onChange={e=>setAnswer(e.target.value)}/></label>
+            <button disabled={!answer.trim()} onClick={()=>{
+              const start=editor.current?.selectionStart
+              if(!start) return setError('请先在逐字稿里点一下讲到的位置')
+              void run('continue',{start,answer})
+            }}>{busy==='continue'?'续写中…':'保留光标前内容，重写后文'}</button>
+          </div>}
+        </Tabs.Content>
+        <Tabs.Content value={panels[5]}>
+          <h2>{[file.prep.subject,file.prep.code,draft.profile.grade].filter(Boolean).join(' · ') || '面谈准备'}</h2>
+          {dirty && <p>保存修改后更新备课资料</p>}
+          <p>{file.prep.stage}</p>
+          {draft.coach && <p style={{whiteSpace:'pre-line'}}>{draft.coach}</p>}
+          {draft.replies?.map((reply,i)=><p key={i}>现场回答　{reply}</p>)}
+          <h3>{file.prep.field || '从经历出发'} · 工作场景</h3>
+          {file.prep.roles.map(r=><details key={r.title}>
+            <summary>{r.title}　{r.incident}</summary>
+            {r.day ? <>
+              <p>{r.day}</p>
+              <p><strong>面试时看什么　</strong>{r.hiring}</p>
+              <p><strong>实习怎么选　</strong>{r.entry}。</p>
+              <p><strong>发展与风险　</strong>{r.risk}</p>
+              <p><strong>招聘样本　</strong>{r.sample}</p>
+              <p>{r.ask}</p>
+            </> : <><p>{r.work}。{r.cost}。</p><p>三到五年　{r.growth}。</p></>}
+          </details>)}
+          {file.prep.examples.map(line=><p key={line}>{line}</p>)}
+          {file.prep.questions?.length ? <>
+            <h3>学生接着问</h3>
+            {file.prep.questions.map(item=><details key={item.question}>
+              <summary>{item.question}</summary><p style={{whiteSpace:'pre-line'}}>{item.reply}</p>
+            </details>)}
+          </> : null}
+          <h3>取舍与追问</h3>
+          {file.prep.routes.map(line=><p key={line}>{line}</p>)}
+          <p>{file.prep.tradeoff}</p>
+          <h3>备课资料</h3>
+          {file.prep.links.map(l=><p key={l.url}><a target="_blank" rel="noreferrer" href={l.url}>{l.label} ↗</a></p>)}
+        </Tabs.Content>
+      </fieldset>
+    </Tabs.Root>
+    <section className="card review spread">
+      <div className="row">
+        {draft.script && <button onClick={()=>navigator.clipboard.writeText(draft.script).then(()=>setNotice('逐字稿已复制')).catch(()=>setError('复制失败，请下载 TXT'))}>复制逐字稿</button>}
+        <Downloads draft={draft} fail={setError}/>
+      </div>
+      {approved ? <span className="success"><Check size={18}/>已归档</span> :
+        <button disabled={!!busy} onClick={()=>void run('approve')}>归档此版本</button>}
+    </section>
+    {!!file.versions.length && <details className="card versions"><summary>历史交付 · {file.versions.length}</summary>
+      {file.versions.map(v=><button key={v.revision} disabled={!!busy} onClick={()=>void run('version',{revision:v.revision})}>版本 {v.revision}　{new Date(v.published_at).toLocaleString('zh-CN')}</button>)}
+      {past && <div className="row"><span>版本 {past.revision}</span><Downloads draft={past.draft} fail={setError}/><button aria-label="关闭历史下载" onClick={()=>setPast(null)}><X size={16}/></button></div>}
+    </details>}
+  </main>
 }

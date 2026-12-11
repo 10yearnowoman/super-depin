@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decideSales, explainSales, salePrice, startWindow, searchJobs, salesResult, lookupJD, assertCareerDelivery, type Job, type SalesContext } from './sales.mjs'
+import { decideSales, explainSales, salePrice, startWindow, searchJobs, salesResult, lookupJD, type Job, type SalesContext } from './sales.mjs'
 import { prepareJob } from '../scripts/private-job-store.mjs'
 const fact=(value:string|boolean)=>({value,evidence:'虚构客户明确口述的确认信息'})
 const ready=():SalesContext=>({source_channel:'小红书',customer_role:'学生本人',facts:{targetRole:fact('虚构编导'),experience:fact('做过校内短片策划'),major:fact('新闻'),grade:fact('大二'),city:fact('北京'),mode:fact('实地人事实习'),duration:fact('3'),availableFrom:fact('2026-11-01'),applicationIntent:fact(true),serviceNatureKnown:fact(true)}})
@@ -16,7 +16,6 @@ describe('A-L sales acceptance with fictional data',()=>{
  it('H: PTA is 24800; remote HR is not PTA; research is excluded',()=>{expect(salePrice(job({mode:'线上PTA',internal_source_price:99999}))).toBe(24800);expect(salePrice(job({mode:'远程人事实习',internal_source_price:27000}))).toBe(27800);for(const category of ['research','combined','special'])expect(salePrice(job({category}))).toBeNull()})
  it('I: media source price cannot become a public price',()=>{expect(salePrice(job({pool:'media',internal_source_price:27000}))).toBeNull();expect(salePrice(job({pool:'media',price_status:'confirmed_customer_price',customer_price:32100}))).toBe(32100);const c=decideSales(ready(),[job({pool:'media'})]);expect(c.quote_allowed).toBe(false);expect(c.matches[0].pending_confirmation.join('')).toContain('传媒价格性质')})
  it.each(['warmer','professional','shorter','regenerate'])('J: %s preserves Brain, price and limits',action=>{const initial=salesResult('product_consultation',{salesContext:ready(),studentMessage:'多少钱？'},[job()]);const refined=salesResult('product_consultation',{salesContext:ready(),studentMessage:'多少钱？'},[job()],action,initial);expect(refined.sales_brain).toEqual(initial.sales_brain);expect(refined.recommended_reply).toContain('26800元');expect(refined.recommended_reply).toContain('申请条件和具体安排还需要确认')})
- it('K: formal career delivery rejects sales and prices',()=>{expect(()=>assertCareerDelivery('你的行动是整理作品，验证目标方向。')).not.toThrow();expect(()=>assertCareerDelivery('购买299元产品')).toThrow();expect(()=>assertCareerDelivery('推荐长期陪跑')).toThrow()})
  it('L: model-like fabricated permissions and client snapshots do not bypass readiness',()=>{const fake={sales_brain:{...decideSales(ready(),[job()]),quote_allowed:true}};expect(()=>salesResult('student_reply',{salesContext:{source_channel:'小红书',customer_role:'学生本人',facts:{}},quote_allowed:true},[job()],'warmer',fake)).toThrow('重新分析');const b=decideSales({source_channel:'小红书',customer_role:'学生本人',facts:{},match_ready:true,quote_allowed:true},[job()]);expect(b.match_ready).toBe(false);expect(b.quote_allowed).toBe(false)})
 })
 describe('evidence, search and source boundaries',()=>{

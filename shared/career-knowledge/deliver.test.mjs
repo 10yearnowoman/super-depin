@@ -1,57 +1,66 @@
-import { describe, expect, it } from 'vitest'
-import { assertCareerDelivery } from '../sales.mjs'
-import { deliverCareer } from './deliver.mjs'
+import { describe, it, expect } from 'vitest'
+import { deliverCareer, requestConsultation } from './deliver.mjs'
 import { loadKnowledge } from '../../server/knowledge.mjs'
+import { composeMaterials } from './report.mjs'
 
-function passed(review) {
-  expect(review.generator_self_score).toBeNull()
-  expect(review.total).toBeUndefined()
-  expect(review.gates).toHaveLength(12)
-  expect(review.quality_items).toHaveLength(12)
-  expect(review.gates.every(entry => entry.result === '通过')).toBe(true)
-  expect(review.quality_items.find(entry => entry.name === '中文表达自然度').result).toBe('需人工复核')
-  expect(review.quality_items.filter(entry => entry.name !== '中文表达自然度').every(entry => entry.result === '通过')).toBe(true)
-}
-
-describe('career delivery probes and nine segments', () => {
-  it('keeps a miss marked and does not invent an occupation', () => {
-    const delivered = deliverCareer({ basicSituation: '海外硕士应届', goal: '内容运营', duration: '30' })
-    assertCareerDelivery(delivered.recommended_reply)
-    expect(delivered.recommended_reply).not.toMatch(/24800|26800|32800|55800|购买|报价|促签/)
-    expect(delivered.internal_analysis.risk_flags.join('')).toContain('零销售')
-    expect(delivered.execution_path).toBe('no_api_key_deterministic')
-    const occupation = delivered.probe_log.find(item => item.name === '职业')
-    expect(occupation.status).toBe('not_found')
-    expect(delivered.recommended_reply).toContain('未检索到')
-    expect(delivered.recommended_reply).not.toMatch(/Engineers|Analysts|Teachers/)
-    expect(delivered.probe_log.filter(item => item.status === 'skipped').length).toBeGreaterThan(0)
-    passed(delivered.quality_review)
+describe('teacher conversations', () => {
+  it('leaves room for a student to disagree, with no fixed agenda or lookup requirement', () => {
+    const scores = { RIASEC:{ A:95, R:20 } }
+    const base = { scores, question:'软件开发和校园媒体，我该怎么取舍' }
+    const a = deliverCareer({ ...base, experience:'写过课程小程序', duration:'30' })
+    const b = deliverCareer({ ...base, experience:'为校刊做过采访', duration:'25' })
+    expect(a.recommended_reply).toContain('先从软件开发')
+    expect(b.recommended_reply).toContain('先从采访编辑')
+    expect(a.recommended_reply).toContain('如果他觉得不像自己')
+    expect(a.recommended_reply).not.toMatch(/分钟｜|未检索到|Job Zone/)
+    expect(a).not.toHaveProperty('quality_review')
+    expect(deliverCareer({concern:'想试试一个还没有名字的方向'}).recommended_reply).toContain('还没有名字')
   })
 
-  it('uses different clocks and cites only retrieved records', () => {
-    const long = deliverCareer({ major: '计算机科学与技术', experience: '写过课程里的小程序', question: '软件开发和校园媒体，我该怎么取舍', duration: '30', school: '合成大学', grade: '大三', city: '杭州' })
-    const short = deliverCareer({ major: '汉语言文学', experience: '在校刊写过稿', question: '这个专业之后的发展路径怎么分段', duration: '25', school: '合成大学', grade: '大三' })
-    passed(long.quality_review)
-    passed(short.quality_review)
-    expect(long.recommended_reply).toContain('【11—18 分钟｜候选方向及取舍】')
-    expect(short.recommended_reply).toContain('【9—15 分钟｜候选方向及取舍】')
-    expect(long.recommended_reply).not.toBe(short.recommended_reply)
-    for (const delivered of [long, short]) {
-      assertCareerDelivery(delivered.recommended_reply)
-      const allowed = new Set(delivered.probe_log.flatMap(item => [...(item.records || []), ...(item.case_lookup?.records || [])].map(record => record.id)))
-      for (const code of delivered.recommended_reply.match(/\b\d{2}-\d{4}\.\d{2}\b/g) || []) expect(allowed.has(code)).toBe(true)
-    }
+  it('keeps slides separate from report text and preserves teacher edits', () => {
+    const baseline = { sections:[{id:'holland',body:'艺术型 92\n旧文'},{id:'path',body:'本地建议'}], slides:[] }
+    const materials = { report:{holland:'用作品举例',path:'职业路径'}, slides:[{title:'选哪条路',body:'用一张图说说看'}] }
+    const output = composeMaterials(baseline, materials, {path:'老师说的原话'})
+    expect(output.slides).toEqual(materials.slides)
+    expect(output.sections.map(s=>s.body)).toEqual(['艺术型 92\n用作品举例','老师说的原话'])
   })
 
-  it('keeps sales files on the sales whitelist and assessment files on career_script', async () => {
-    const sales = await loadKnowledge('student_reply')
+  it('retries a broken response once, never a valid freeform reply', async () => {
+    let attempts = 0
+    const response = await requestConsultation(async () => {
+      if (++attempts === 1) throw new SyntaxError()
+      return { recommended_reply:'预算 299 元' }
+    })
+    expect(attempts).toBe(2)
+    expect(response.recommended_reply).toBe('预算 299 元')
+  })
+
+  it('keeps career prompts independent of sales modes', async () => {
     const career = await loadKnowledge('career_script')
-    const product = await loadKnowledge('product_consultation')
-    expect(sales.files).toContain('agent/knowledge/career_direction.md')
-    expect(career.files).not.toContain('agent/knowledge/career_direction.md')
-    expect(career.files).not.toContain('agent/knowledge/pricing.md')
-    expect(product.files).toContain('agent/knowledge/pricing.md')
-    expect(product.files.some(file => file.startsWith('knowledge-base/assessment/'))).toBe(false)
-    expect(career.text).toContain('knowledge-base/assessment/probe-strategy/probes.md')
+    expect(career.text).toContain('五分钟')
+    expect(career.text).not.toMatch(/核验|门禁|probe_log|九环节|pricing.md/)
+    expect((await loadKnowledge('product_consultation')).files).toContain('agent/knowledge/pricing.md')
+    expect((await loadKnowledge('student_reply')).files).toContain('agent/knowledge/career_direction.md')
+  })
+})
+
+describe('professional preparation', () => {
+  it('uses the catalog and keeps role examples separate from personal assessment scores', async () => {
+    const { brief } = await import('./brief.mjs')
+    const { fields } = await import('./fields.mjs')
+    expect(fields).toHaveLength(18)
+    const roles = fields.flatMap(field=>field.roles)
+    expect(new Set(roles.map(r=>r.title)).size).toBe(54)
+    for (const role of roles) expect(Object.values(role).every(Boolean)).toBe(true)
+    const p = brief({major:'机械设计制造及其自动化',grade:'大三',question:'家里想让我考编，我想考研'})
+    expect(p.roles.map(r=>r.title)).toEqual(['机械设计','工艺工程师','供应商质量工程师'])
+    expect(p.stage).toContain('秋招')
+    expect(p.routes.join('')).toMatch(/备考.*事业单位/)
+    expect(p.routes.join('')).not.toContain('海外')
+    expect(brief({major:'金融学', question:'香港读研'}).routes.join('')).toContain('海外')
+    expect(brief({major:'电子商务'}).field).toContain('工商')
+    expect(brief({major:'财务管理'}).field).toContain('财会')
+    expect(brief({major:'080901'}).subject).toBe('计算机科学与技术')
+    expect(brief({major:'新闻学'}).links.some(l=>l.url.includes('xiaohongshu.com'))).toBe(true)
   })
 })

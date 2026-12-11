@@ -70,3 +70,9 @@ tools/resume-matcher/tests/sample_resume.docx
 !/server/customer-http.test.mjs
 !/server/assessment-proxy.mjs
 !/server/assessment-proxy.test.mjs
+
+!/server/delivery.mjs
+
+# Rebuilt from each agent's source files on every build.
+/functions/_generated/*-knowledge.ts
+/functions/_generated/build-meta.ts

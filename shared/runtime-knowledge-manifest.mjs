@@ -1,38 +1,46 @@
-const salesFixed = [
-  'agent/system/identity.md',
-  'agent/system/rules.md',
-  'agent/system/workflow.md',
-  'agent/system/output_style.md',
-  'agent/system/boundaries.md',
-  'agent/system/mode_router.md',
-  'agent/system/sales_boundaries.md',
-]
-const careerFixed = [
-  'agent/system/identity.md',
-  'agent/system/workflow.md',
-  'agent/system/output_style.md',
-  'agent/system/boundaries.md',
-  'agent/system/mode_router.md',
-]
+import { student } from '../knowledge-base/student/manifest.mjs'
+import { product } from '../knowledge-base/product/manifest.mjs'
+import { career } from '../knowledge-base/career/manifest.mjs'
+import { profileFromForm } from './career-knowledge/profile.mjs'
 
-export const byMode = {
-  student_reply: ['agent/knowledge/student_segmentation.md', 'agent/knowledge/resume_analysis.md', 'agent/knowledge/career_direction.md', 'agent/examples/01_resume_diagnosis.md', 'agent/examples/04_non_core_opening.md'],
-  product_consultation: ['agent/knowledge/products.md', 'agent/knowledge/pricing.md', 'agent/knowledge/internship_services.md', 'agent/knowledge/career_coaching.md', 'agent/knowledge/fulltime_job_matching.md', 'agent/knowledge/aftersales_rules.md', 'agent/examples/05_process_price_fit.md', 'agent/examples/08_internship_matching.md', 'agent/examples/11_aftersales_handoff.md', 'agent/examples/12_pricing_response.md'],
-  career_script: [
-    'agent/knowledge/student_segmentation.md',
-    'agent/knowledge/resume_analysis.md',
-    'agent/knowledge/call_diagnostic.md',
-    'knowledge-base/assessment/interpretation.md',
-    'knowledge-base/assessment/report.md',
-    'knowledge-base/assessment/counselor-prompt/career-counselor.md',
-    'knowledge-base/assessment/dialogue-strategy/behaviors.md',
-    'knowledge-base/assessment/probe-strategy/probes.md',
-    'knowledge-base/assessment/counseling-reasoning/taxonomy.md',
-    'knowledge-base/assessment/quality-evaluation/rubric.md',
-  ],
+export const agents = { student_reply: student, product_consultation: product, career_script: career }
+
+export function profileFor(mode, form) {
+  if (mode === 'career_script') return profileFromForm(form)
+  const facts = form.salesContext?.facts ?? {}
+  return {
+    major: String(facts.major?.value || form.major || ''),
+    direction: facts.targetRole?.value || '',
+    experience: facts.experience?.value || '',
+    question: form.studentMessage || '',
+  }
 }
 
-export function filesFor(mode) {
-  const fixed = mode === 'career_script' ? careerFixed : salesFixed
-  return [...new Set([...fixed, ...(byMode[mode] || [])])]
+// Without a form, list the full inventory for maintenance and offline inspection.
+export function filesFor(mode, form) {
+  const agent = agents[mode]
+  if (!Object.hasOwn(agents, mode)) throw new Error('未知的工作台入口')
+  if (!form) return [...new Set([...bundleFiles(mode), ...agent.references])]
+  const profile = profileFor(mode, form)
+  const text = [
+    profile.major, profile.direction, profile.question, profile.experience, profile.answer,
+    form.teacherNotes, form.selection, form.city, form.background, form.basicSituation, form.focus,
+    ...(Array.isArray(form.replies) ? form.replies : []),
+    mode === 'product_consultation' ? form.product : '',
+  ].filter(value => typeof value === 'string').join(' ')
+  const topics = agent.select(text, form)
+  return [...new Set([...agent.core, ...topics.flatMap(key => agent.topics[key])])]
+}
+
+export function bundleFiles(mode) {
+  const {core, topics} = agents[mode]
+  return [...new Set([...core, ...Object.values(topics).flat()])]
+}
+
+export function assembleKnowledge(files, documents) {
+  const text = files.map(file => {
+    if (!documents[file]) throw new Error('缺少知识原稿 ' + file)
+    return `\n--- ${file} ---\n${documents[file]}`
+  }).join('\n')
+  return {files, text}
 }

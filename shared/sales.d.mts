@@ -15,7 +15,6 @@ export function decideSales(ctx?:unknown,jobs?:Job[],today?:string):Brain
 export function writeSales(brain:Brain,message?:string,action?:string):string
 export function salesResult(mode:string,form:Record<string,unknown>,jobs?:Job[],action?:string,previous?:{sales_brain?:Brain;writer_intent?:{price:boolean;apply:boolean}},jdEntries?:Parameters<typeof lookupJD>[0]):{task_mode:string;sales_brain:Brain;internal_analysis:{student_type:string;current_stage:string;core_need:string;missing_information:string[];risk_flags:string[];reply_goal:string;manual_review_required:boolean;manual_review_reason:string;product_fit:string;quote_status:string;key_limits:string[]};recommended_reply:string;facts_used:string[];uncertain_items:string[];execution_mode:string;demo_mode:boolean;writer_intent:{price:boolean;apply:boolean}}
 
-export function assertCareerDelivery(reply:unknown):void
 
 export const explanationInstruction:string
 export function explainSales<T extends ReturnType<typeof salesResult>>(result:T,explain:(brain:Brain)=>Promise<string>):Promise<T & {model_commentary:string}>

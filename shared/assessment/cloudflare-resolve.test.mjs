@@ -1,3 +1,4 @@
+import { onRequest as deliveryRoute } from '../../functions/api/delivery'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import { sqliteD1 } from '../../server/sqlite-d1.mjs'
@@ -106,5 +107,120 @@ describe('protected Cloudflare assessment resolution', () => {
     const missingSecret = await preview(context(requestFor('/api/preview', { access_code: 'anything' }), { ...env, PREVIEW_ACCESS_CODE: undefined }))
     expect(missingSecret.status).toBe(503)
     expect(await missingSecret.json()).toEqual({ error: 'agent_access_code_not_configured' })
+  })
+})
+
+describe('teacher delivery archive', () => {
+  it('keeps two students separate, archives free edits and restores saved versions', async () => {
+    db.raw.exec(fs.readFileSync(new URL('../../database/006_assessment_delivery.sql', import.meta.url), 'utf8'))
+    const ip = { 'CF-Connecting-IP': '198.51.100.92' }
+    let cookie = ''
+    const post = body => deliveryRoute(context(requestFor('/api/delivery', body, { cookie, ...ip })))
+    async function success(body) {
+      const response = await post(body)
+      const data = await response.json()
+      expect(response.status, JSON.stringify(data.error)).toBe(200)
+      return data
+    }
+    expect((await post({ action:'list' })).status).toBe(401)
+    const login = await preview(context(requestFor('/api/preview', { access_code:agentCode }, ip)))
+    cookie = login.headers.get('set-cookie').split(';')[0]
+    async function enroll(name, question) {
+      const submission = requestFor('/api/assessment/submit', {
+        submission_key: crypto.randomUUID(), instrument_version:'depin-standard-104-v1.0',
+        profile:{ ...profile, major:'计算机科学与技术', direction:'软件开发', name, question }, answers, consent:true,
+      }, { 'X-Requested-With':'DEPIN' })
+      const response = await handleStudentAssessmentRequest(submission, {
+        db, cipher:new Cipher({test:encryptionKey}, 'test'), accessCodeSecret, allowedOrigin:origin,
+        remoteAddress:'198.51.100.93',
+      })
+      const { access_code } = await response.json()
+      return success({ action:'unlock', access_code })
+    }
+    const a = await enroll('甲同学', '软件开发和校园媒体，我该怎么取舍')
+    const b = await enroll('乙同学', '怎么规划下一步')
+    const list = await success({action:'list'})
+    expect(list.rows).toHaveLength(2)
+    expect(JSON.stringify(list)).not.toMatch(/answers|access_code|校园媒体/)
+    expect(JSON.stringify(db.raw.prepare('SELECT * FROM assessment_delivery').all())).not.toContain('甲同学')
+    const update = (state, action, fields={}) => ({ action, id:state.id, revision:state.revision, draft:state.draft, ...fields })
+    const generated = await success(update(a, 'generate'))
+    expect(generated.draft).not.toHaveProperty('issues')
+    expect(generated.draft).not.toHaveProperty('review')
+    expect(generated.draft.script).toContain('采访')
+    expect(generated.draft.script).not.toMatch(/分钟｜|Job Zone|乙同学/)
+    expect((await post(update(a, 'save'))).status).toBe(409)
+    const refined = await success(update(generated, 'shorter'))
+    expect(refined.draft.slides).toEqual(generated.draft.slides)
+    refined.draft.script = '租房预算 2000 元，先不谈购买。'
+    refined.draft.sections[5].body = '299 元的预算怎么安排？'
+    const approved = await success(update(refined, 'approve'))
+    expect(approved.draft.script).toBe(refined.draft.script)
+    expect(approved.versions).toHaveLength(1)
+    const edited = structuredClone(approved.draft)
+    edited.profile.question = '软件开发和机械设计，我该怎么取舍'
+    edited.sections.at(-1).body = '本周五带上课程作品和同学的反馈。'
+    const saved = await success(update(approved, 'save', {draft:edited}))
+    expect(saved.draft.approved).toBe(false)
+    expect(saved.draft.script).toBe(refined.draft.script)
+    expect(saved.record.profile.question).toContain('校园媒体')
+    expect(saved.draft.sections.at(-1).body).toBe(edited.sections.at(-1).body)
+    expect(saved.draft.sections[0].body).toContain('机械设计')
+    const regenerated = await success(update(saved, 'generate'))
+    expect(regenerated.draft.script).toContain('机械设计')
+    expect(regenerated.draft.sections[5].body).toBe(refined.draft.sections[5].body)
+    expect(regenerated.draft.sections.at(-1).body).toBe(edited.sections.at(-1).body)
+    expect(regenerated.draft.script).not.toContain('校园媒体')
+    const history = {action:'version', id:a.id, revision:approved.revision}
+    expect((await success(history)).draft.script).toBe(refined.draft.script)
+    expect((await post({...history, id:b.id})).status).toBe(404)
+    expect((await success({action:'open',id:b.id})).draft.script).toBe('')
+
+    const originalFetch = globalThis.fetch
+    const sent = []
+    env.DEEPSEEK_API_KEY = 'test-only-key'
+    try {
+      globalThis.fetch = async (_url, options) => {
+        sent.push(JSON.parse(options.body))
+        if (sent.length === 1) return new Response('', {status:503})
+        const reply = {
+          recommended_reply:'下个月的房租要花 2000 元，你想怎么安排？',
+          coach:'等学生回答',
+          materials:{report:{path:'从已有的课设入手。'}, slides:[{title:'你的预算',body:'留在这座城市的成本'}]},
+        }
+        return Response.json({choices:[{message:{content:JSON.stringify(reply)}}]})
+      }
+      const model = await success(update(b, 'generate'))
+      expect(model.revision).toBe(b.revision + 1)
+      expect(model.draft.sections[6].body).toBe('从已有的课设入手。')
+      expect(model.draft.slides).toEqual([{title:'你的预算',body:'留在这座城市的成本'}])
+      expect(model.draft.script).toContain('2000 元')
+      expect(model.draft.coach).toBe('等学生回答')
+      expect(sent).toHaveLength(2)
+      expect(sent[0].messages[1].content).not.toMatch(/乙同学|answers|probe_log|access_code/)
+      const opening = await success(update(model,'generate',{staged:true}))
+      expect(opening.draft.pending).toBe('roles')
+      const resumed = await success({action:'open',id:opening.id})
+      const middle = await success(update(resumed,'append'))
+      expect(middle.draft.pending).toBe('paths')
+      expect(middle.draft.script.startsWith(opening.draft.script)).toBe(true)
+      const full = await success(update(middle,'append'))
+      expect(full.draft.pending).toBeUndefined()
+      expect(full.draft.script.startsWith(middle.draft.script)).toBe(true)
+      const rewrite = await success(update(full,'rewrite',{start:3,end:8}))
+      expect(rewrite.draft.script.endsWith(full.draft.script.slice(8))).toBe(true)
+      expect((await post(update(rewrite,'continue',{start:0,answer:'想考研'}))).status).toBe(400)
+      const live = await success(update(rewrite,'continue',{start:9,answer:'我更喜欢做采访'}))
+      expect(live.draft.script.slice(0,9)).toBe(rewrite.draft.script.slice(0,9))
+      expect(live.draft.slides).toEqual(full.draft.slides)
+      const message = JSON.parse(sent.at(-1).messages[1].content)
+      expect(message.form.context).toBe(rewrite.draft.script.slice(0,9))
+      expect(message.form.answer).toBe('我更喜欢做采访')
+      expect(message.form.segment).toBe('continue')
+      expect(JSON.stringify(live.draft.sections)).not.toContain('我更喜欢做采访')
+    } finally {
+      globalThis.fetch = originalFetch
+      delete env.DEEPSEEK_API_KEY
+    }
   })
 })

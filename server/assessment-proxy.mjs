@@ -27,7 +27,7 @@ function isLoopbackAddress(address = '') {
     address.startsWith('127.') || address.startsWith('::ffff:127.')
 }
 
-function isLocalBrowserOrigin(value = '', env = process.env) {
+export function isLocalBrowserOrigin(value = '', env = process.env) {
   try {
     const origin = new URL(value)
     return origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname) &&
@@ -118,7 +118,7 @@ function cookieValue(req, name) {
   return String(req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith(`${name}=`))?.slice(name.length + 1) || ''
 }
 
-function validAgentSession(req, secret, now = Date.now()) {
+export function validAgentSession(req, secret, now = Date.now()) {
   if (!secret) return false
   const value = cookieValue(req, 'preview_session')
   const [encoded, signature] = value.split('.')
@@ -169,7 +169,7 @@ function localJson(res, status, body, origin = '', env = process.env, extraHeade
 export async function handleAgentPreview(req, res, options = {}) {
   if (req.url?.split('?')[0] !== AGENT_ACCESS_ROUTE) return false
   const env = options.env || process.env
-  const origin = req.headers.origin || ''
+  const origin = req.headers.origin || (req.method === 'GET' ? 'http://' + req.headers.host : '')
   const send = (status, body, extra = {}) => localJson(res, status, body, origin, env, extra)
   if (!isLocalBrowserOrigin(origin, env)) {
     send(403, { error: 'local_access_required' })
@@ -305,7 +305,7 @@ export async function handleAssessmentProxy(req, res, options = {}) {
     res.end()
     return true
   }
-  const origin = req.headers.origin || ''
+  const origin = req.headers.origin || (req.method === 'GET' ? 'http://' + req.headers.host : '')
   const send = (status, body) => {
     const headers = {
       'content-type': 'application/json; charset=utf-8',
