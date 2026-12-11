@@ -112,15 +112,64 @@ const BANK = [{"id":"R001","section":"RIASEC","text":"我愿意亲手安装或�
 const SEC = [{id:'RIASEC',label:'职业兴趣',short:'兴趣',subtitle:'霍兰德 RIASEC · 30道职业活动偏好题',hint:'请选择你对每项工作活动的真实喜好程度，不必考虑自己是否已经具备能力。',n:30},{id:'BIG5',label:'人格特质',short:'特质',subtitle:'IPIP-50 · 50道人格描述题',hint:'根据你通常情况下的行为和感受回答，而不是你希望自己成为的样子。',n:50},{id:'VALUES',label:'职业价值观',short:'价值观',subtitle:'工作价值取向 · 24道探索题',hint:'想象自己未来的工作，选择你对以下职业偏好的认同程度。',n:24}];
 const KEY='depin:assessment:prototype:v1';
 function newSubmissionKey(){if(window.crypto?.randomUUID)return window.crypto.randomUUID();const bytes=window.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const hex=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`}
-const DEFAULT={stage:'welcome',section:0,page:0,profile:{name:'',school:'',major:'',grade:'',city:'',direction:'',experience:'',question:''},answers:{},consent:false,code:'',finishedAt:null,submissionKey:newSubmissionKey()};
-let state=(()=>{try{const x=JSON.parse(localStorage.getItem(KEY)||'null');if(x&&x.profile&&x.answers){const restored={...structuredClone(DEFAULT),...x,profile:{...DEFAULT.profile,...x.profile}};if(!x.submissionKey){restored.submissionKey=DEFAULT.submissionKey;restored.code='';restored.finishedAt=null;restored.consent=false;if(restored.stage==='complete'){restored.stage='welcome';restored.profile={...DEFAULT.profile};restored.answers={}}}return restored}return structuredClone(DEFAULT)}catch{return structuredClone(DEFAULT)}})();
+function emptyProfile(){return {name:'',school:'',major:'',grade:'',city:'',direction:'',experience:'',question:''}}
+function freshDraft(){
+ return {stage:'welcome',section:0,page:0,profile:emptyProfile(),answers:{},consent:false,code:'',finishedAt:null,submissionKey:newSubmissionKey()};
+}
+function isAccessCode(code){
+ return typeof code==='string'&&/^DP(?:-[A-HJ-NP-Z2-9]{4}){5}$/.test(code);
+}
+let state=(()=>{
+ const draft=freshDraft();
+ try{
+  const saved=JSON.parse(localStorage.getItem(KEY)||'null');
+  if(!saved?.profile||!saved.answers)return draft;
+  const restored={...draft,...saved,profile:{...draft.profile,...saved.profile},submissionKey:saved.submissionKey||draft.submissionKey};
+  if(restored.stage==='complete'&&!isAccessCode(restored.code)){
+   if(Object.keys(restored.answers).length===104){restored.stage='review';restored.code=''}
+   else return draft;
+  }
+  return restored;
+ }catch{return draft}
+})();
 let submitting=false;
 function el(x){return document.getElementById(x)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch{}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state));return true}catch{return false}}
 function hasRequiredProfile(){return ['name','school','major','grade'].every(key=>typeof state.profile[key]==='string'&&state.profile[key].trim())}
 const SUBMISSION_ERRORS={assessment_service_unavailable:'服务器测评保存服务暂不可用。答案仍保存在此设备，请稍后重试。',assessment_schema_missing:'测评数据表尚未建立（database/003_assessment.sql）。答案仍保存在此设备，请先完成迁移后再提交。',assessment_answers_incomplete:'服务器未收到完整的104题答案。答案仍保存在此设备，请返回核对后重试。',assessment_answers_invalid:'部分题目答案格式无效。答案仍保存在此设备，请返回核对后重试。',profile_incomplete:'姓名、院校、专业或年级不完整。请返回补齐必填信息后重试。',profile_invalid:'学生资料超出长度或格式不符合要求。姓名最多40字，经历最多1200字，咨询问题最多1000字。请缩短后重试，答案仍保存在此设备。',consent_required:'尚未记录测评数据使用同意，请勾选后重试。',assessment_rate_limited:'短时间内提交次数过多。请稍后重试；重试会沿用同一答卷编号。',submission_key_conflict:'同一答卷编号对应的数据不一致，服务器未覆盖原记录。请保留草稿并联系顾问。',instrument_version_mismatch:'问卷版本不匹配，请刷新测评页后重试。',invalid_submission_key:'答卷编号无效，请刷新测评页后重试。',invalid_request:'提交格式无效，请刷新页面后重试。',request_not_authorized:'提交来源校验失败，请从测评页面重试。',origin_not_allowed:'提交来源校验失败，请从得聘测评页面重试。',request_too_large:'提交数据超出服务限制，请联系顾问。'}
 function submissionErrorMessage(payload,status){const raw=payload?.error??payload?.detail??payload?.code;const code=typeof raw==='string'&&/^[a-z0-9_]{1,80}$/i.test(raw)?raw:'';if(code&&SUBMISSION_ERRORS[code])return `${SUBMISSION_ERRORS[code]}（HTTP ${status}）`;if(code)return `提交失败：${code}（HTTP ${status}）。答案仍保存在此设备，可点击重试。`;return `提交失败（HTTP ${status}）。答案仍保存在此设备，可点击重试。`}
+class SubmissionFailure extends Error {
+ constructor(message,retryable=false){super(message);this.retryable=retryable}
+}
+async function requestReceipt(body){
+ const controller=typeof AbortController==='function'?new AbortController():null;
+ let timeoutId;
+ const timeout=new Promise((_,reject)=>{
+  timeoutId=window.setTimeout(()=>{
+   reject(new SubmissionFailure('等待服务器回执超过30秒，请再次领取访问码。',true));
+   controller?.abort();
+  },30000);
+ });
+ const request=async()=>{
+  const options={method:'POST',headers:{'content-type':'application/json','X-Requested-With':'DEPIN'},body};
+  if(controller)options.signal=controller.signal;
+  let response;
+  try{response=await fetch('/api/assessment/submit',options)}
+  catch{throw new SubmissionFailure('网络连接中断，请再次领取访问码。',true)}
+  let payload;
+  try{payload=await response.json()}catch{}
+  if(!response.ok){
+   const transient=[502,504].includes(response.status)||
+    (response.status===503&&(!payload?.error||payload.error==='assessment_service_unavailable'));
+   throw new SubmissionFailure(submissionErrorMessage(payload,response.status),transient);
+  }
+  if(!isAccessCode(payload?.access_code))throw new SubmissionFailure('服务器未返回有效访问码，请再次领取。',true);
+  return payload;
+ };
+ try{return await Promise.race([timeout,request()])}
+ finally{window.clearTimeout(timeoutId)}
+}
 function setStage(stage){state.stage=stage;save();render();window.scrollTo({top:0,behavior:'instant'})}
 function steps(){const stages=['profile','test','review','complete'];const active=state.stage==='welcome'?-1:state.stage==='profile'?0:state.stage==='test'?1:state.stage==='review'?2:3;let labels=['学生资料','测评答题','核对提交','完成'];return `<nav class="workflow" aria-label="测评步骤">${labels.map((label,i)=>`<div class="step ${i===active?'active':''} ${i<active?'done':''}"><b>${i<active?'✓':i+1}</b><span>${label}</span></div>`).join('')}</nav>`}
 function wrapper(title,desc,content,kicker='PERSONAL ASSESSMENT'){return `${steps()}<section class="card"><h2>${title}</h2><p class="desc">${desc}</p>${content}</section>`}
@@ -145,11 +194,11 @@ function sectionQs(){return BANK.filter(q=>q.section===SEC[state.section].id)}
 function scaleLabels(){return state.section===0?['非常不喜欢','不喜欢','一般','喜欢','非常喜欢']:['非常不符合','不太符合','一般','比较符合','非常符合']}
 function sectionProgress(){const done=sectionQs().filter(q=>state.answers[q.id]!==undefined).length;return done}
 function test(){const s=SEC[state.section], qs=sectionQs(), maxPages=Math.ceil(qs.length/5), begin=state.page*5, group=qs.slice(begin,begin+5);const labels=scaleLabels();const questions=group.map((q,idx)=>`<article class="question" data-id="${q.id}"><div class="q-top"><span class="qno">${String(begin+idx+1).padStart(2,'0')}</span><div class="qtext">${esc(q.text)}</div></div><div class="scale" role="group" aria-label="${esc(q.text)}">${labels.map((txt,j)=>`<button type="button" aria-pressed="${state.answers[q.id]===j+1?'true':'false'}" data-answer="${q.id}" data-val="${j+1}" class="option ${state.answers[q.id]===j+1?'chosen':''}"><span class="num">${j+1}</span><span class="cap">${txt}</span></button>`).join('')}</div></article>`).join('');const total=Object.keys(state.answers).length;return wrapper(esc(s.label),`${s.hint}`,`<div class="meta"><span>当前模块 <strong>${sectionProgress()} / ${s.n}</strong> 已作答</span><span>总进度 ${total} / 104</span></div><div class="progress-line"><div class="progress-fill" style="width:${Math.round(total/104*100)}%"></div></div><div class="subprogress">${Array.from({length:maxPages},(_,i)=>`<i class="${i<state.page?'done':i===state.page?'current':''}"></i>`).join('')}</div>${questions}<div id="err" class="msg"></div><div class="pager"><button id="prev" class="btn btn-plain">← 上一页</button><span class="page-caption">第 ${state.page+1} / ${maxPages} 页</span><button id="next" class="btn btn-primary">${state.section===2&&state.page===maxPages-1?'核对并提交 →':state.page===maxPages-1?'进入下一模块 →':'下一页 →'}</button></div>`,`SECTION 0${state.section+1} / 03`)}
-function review(){const total=Object.keys(state.answers).length;const ready=total===104&&hasRequiredProfile()&&state.consent;return wrapper('核对提交','请确认个人资料。',`<div class="review-grid">${SEC.map(s=>`<div class="review-cell"><b>${BANK.filter(q=>q.section===s.id&&state.answers[q.id]!==undefined).length}/${s.n}</b><span>${s.label}</span></div>`).join('')}</div><div class="review-info"><b>${esc(state.profile.name||'未填写')}</b><span style="color:#8490a4"> · </span>${esc(state.profile.school||'未填写')}<br>${esc(state.profile.major||'未填写')} · ${esc(state.profile.grade||'未填写')}<br><span style="color:#788aa0">${esc(state.profile.question||'')}</span></div><label class="checkline"><input type="checkbox" id="consent" ${state.consent?'checked':''}/><span>我已阅读并同意得聘为本次职业规划服务保存我的个人资料、104题答案及测评结果，供顾问进行测评解读；学生页面只显示访问码。</span></label><div id="err" class="msg"></div><div class="pager"><button id="reviewBack" class="btn btn-plain">← 返回修改</button><button id="submit" class="btn btn-primary" ${ready?'':'disabled'}>提交测评</button></div>`) }
+function review(){const total=Object.keys(state.answers).length;const ready=total===104&&hasRequiredProfile()&&state.consent;return wrapper('核对提交','提交成功后，访问码会显示在本页。',`<div class="review-grid">${SEC.map(s=>`<div class="review-cell"><b>${BANK.filter(q=>q.section===s.id&&state.answers[q.id]!==undefined).length}/${s.n}</b><span>${s.label}</span></div>`).join('')}</div><div class="review-info"><b>${esc(state.profile.name||'未填写')}</b><span style="color:#8490a4"> · </span>${esc(state.profile.school||'未填写')}<br>${esc(state.profile.major||'未填写')} · ${esc(state.profile.grade||'未填写')}<br><span style="color:#788aa0">${esc(state.profile.question||'')}</span></div><label class="checkline"><input type="checkbox" id="consent" ${state.consent?'checked':''}/><span>我已阅读并同意得聘为本次职业规划服务保存我的个人资料、104题答案及测评结果，供顾问进行测评解读；学生页面只显示访问码。</span></label><div id="err" class="msg"></div><div class="pager"><button id="reviewBack" class="btn btn-plain">← 返回修改</button><button id="submit" class="btn btn-primary" ${ready?'':'disabled'}>提交测评并领取访问码</button></div>`) }
 function complete(){return `<section class="code-panel">
   <div class="check-round">✓</div><h1>测评已完成</h1>
   <p>请把访问码发给老师，获取后续测评。</p>
-  <div class="codebox" id="doneCode">${esc(state.code)}</div>
+  <div class="codebox" id="doneCode" tabindex="0">${esc(state.code)}</div>
   <div class="actions"><button class="btn btn-primary" id="copyCode">复制访问码</button></div>
 </section>`}
 function render(){el('app').innerHTML=state.stage==='welcome'?welcome():state.stage==='profile'?profile():state.stage==='test'?test():state.stage==='review'?review():complete();wire()}
@@ -163,40 +212,76 @@ function wire(){if(state.stage==='welcome'){el('start').onclick=()=>setStage(Obj
  el('prev').onclick=()=>{if(state.page>0){state.page--;setStage('test')}else if(state.section>0){state.section--;state.page=Math.ceil(SEC[state.section].n/5)-1;setStage('test')}else setStage('profile')};
  el('next').onclick=()=>{let qs=sectionQs(), group=qs.slice(state.page*5,state.page*5+5);let missing=group.filter(q=>state.answers[q.id]===undefined);if(missing.length)return err(`这一页还有 ${missing.length} 道题未作答，请先完成。`);if(state.page<Math.ceil(qs.length/5)-1){state.page++;setStage('test')}else if(state.section<2){goToTest(state.section+1,0)}else if(Object.keys(state.answers).length===104)setStage('review');else err('还有未完成的题目')}}
  if(state.stage==='review'){
-  el('consent').onchange=e=>{state.consent=e.target.checked;save();const button=el('submit');button.disabled=!(Object.keys(state.answers).length===104&&hasRequiredProfile()&&state.consent)};
-  el('reviewBack').onclick=()=>goToTest(2,Math.ceil(SEC[2].n/5)-1);
-  el('submit').onclick=async()=>{
-   const button=el('submit');
+  const consent=el('consent');
+  const back=el('reviewBack');
+  const button=el('submit');
+  consent.onchange=()=>{
+   state.consent=consent.checked;
+   save();
+   button.disabled=submitting||!(Object.keys(state.answers).length===104&&hasRequiredProfile()&&state.consent);
+  };
+  back.onclick=()=>{if(!submitting)goToTest(2,Math.ceil(SEC[2].n/5)-1)};
+  button.onclick=async()=>{
    if(submitting)return;
    const profileError=prepareProfile();
    if(profileError)return err(profileError);
    if(!hasRequiredProfile())return err('请先填写必填信息：姓名、学校、专业及年级。');
-   if(!state.consent)return err('请先阅读并同意个人资料、答案及测评结果的保存与顾问服务使用说明。');
+   if(!state.consent)return err('请先同意保存测评资料。');
    if(Object.keys(state.answers).length!==104)return err('题目尚未全部完成，请检查后再提交。');
    if(answersOutOfRange())return err('部分题目答案格式无效。答案仍保存在此设备，请返回核对后重试。');
-   if(!state.submissionKey){state.submissionKey=newSubmissionKey();save()}
-   save();submitting=true;button.disabled=true;button.textContent='正在提交…';
-   const controller=new AbortController();const timeoutId=window.setTimeout(()=>controller.abort(),30000);
+   const body=JSON.stringify({submission_key:state.submissionKey,instrument_version:'depin-standard-104-v1.0',profile:state.profile,answers:state.answers,consent:true});
+   const stored=save();
+   submitting=true;
+   button.disabled=back.disabled=consent.disabled=true;
+   button.textContent='正在提交…';
+   el('err').classList.remove('show');
    try{
-    const response=await fetch('/api/assessment/submit',{method:'POST',headers:{'content-type':'application/json','X-Requested-With':'DEPIN'},signal:controller.signal,body:JSON.stringify({submission_key:state.submissionKey,instrument_version:'depin-standard-104-v1.0',profile:state.profile,answers:state.answers,consent:true})});
-    let payload={};try{payload=await response.json()}catch{}
-    if(!response.ok)throw new Error(submissionErrorMessage(payload,response.status));
-    if(typeof payload.access_code!=='string'||!payload.access_code.startsWith('DP-'))throw new Error('服务器未返回有效访问码，请使用原答卷重试。');
-    state.code=payload.access_code;state.finishedAt=payload.submitted_at?new Date(Number(payload.submitted_at)*1000).toISOString():new Date().toISOString();
-    state.profile={...DEFAULT.profile};state.answers={};state.stage='complete';save();render();
+    let receipt;
+    try{receipt=await requestReceipt(body)}
+    catch(error){
+     if(!error.retryable)throw error;
+     button.textContent='正在重新领取访问码…';
+     receipt=await requestReceipt(body);
+    }
+    state.code=receipt.access_code;
+    const submitted=new Date(Number(receipt.submitted_at)*1000);
+    state.finishedAt=Number.isFinite(submitted.getTime())&&submitted.getTime()>0?submitted.toISOString():new Date().toISOString();
+    state.profile=emptyProfile();
+    state.answers={};
+    setStage('complete');
+    el('doneCode').focus();
    }catch(error){
-    submitting=false;const retry=el('submit');if(retry){retry.disabled=false;retry.textContent='重试提交并领取访问码 →'}
-    if(error?.name==='AbortError')err('提交等待超过30秒，答案仍保存在此设备。服务器可能已经完成收卷；点击重试会沿用同一答卷编号，不会重复建档。');
-    else if(error?.name==='TypeError')err('网络连接中断，答案仍保存在此设备。请点击重试；答卷编号保持不变。');
-    else err(error instanceof Error?error.message:'提交未完成，答案仍保存在此设备，请点击重试。');
-   }finally{window.clearTimeout(timeoutId)}
+    button.textContent='重试提交并领取访问码';
+    err((error instanceof Error?error.message:'提交未完成，请点击重试。')+
+     (stored?' 答卷已保留，重试会使用同一份答卷。':' 请暂时保留此页面，再点击重试。'));
+   }finally{
+    submitting=false;
+    button.disabled=back.disabled=consent.disabled=false;
+   }
   };
  }
- if(state.stage==='complete'){el('copyCode').onclick=()=>{const code=state.code;const fallback=()=>{const t=document.createElement('textarea');t.value=code;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()};if(navigator.clipboard?.writeText)navigator.clipboard.writeText(code).then(()=>toast('已复制访问码')).catch(()=>{fallback();toast('已复制访问码')});else{fallback();toast('已复制访问码')}}}}
+ if(state.stage==='complete'){
+  el('copyCode').onclick=async()=>{
+   try{
+    await navigator.clipboard.writeText(state.code);
+    toast('已复制访问码');
+   }catch{
+    const range=document.createRange();
+    range.selectNodeContents(el('doneCode'));
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    let copied=false;
+    try{copied=document.execCommand('copy')}catch{}
+    toast(copied?'已复制访问码':'请长按选中的访问码复制');
+   }
+  };
+ }
+}
 if(new URLSearchParams(location.search).get('new')==='1'){
   history.replaceState(null,'',location.pathname)
   if(state.stage==='complete' && confirm('已把上次的访问码发给老师？确定后将开始新测评。')){
-    state=structuredClone(DEFAULT)
+    state=freshDraft()
     save()
   }
 }
