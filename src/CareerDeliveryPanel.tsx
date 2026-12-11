@@ -47,9 +47,7 @@ type AssessmentRecord = {
     version: string
     source: string
     sections: Array<{ id: string; title: string; body: string }>
-    occupation_codes: string[]
-    probe_log?: Array<{ name: string; status: string; duration_ms: number; records?: Array<{ id: string; source?: string; title?: string }>; gaps?: string[] }>
-    probe_decision?: string
+    slides?: Array<{title:string;body:string}>
   }
 }
 
@@ -73,7 +71,7 @@ export function buildCareerContext(record: AssessmentRecord): AssessmentCareerCo
     `年级：${profile.grade}`,
     profile.city && `城市（学生填写）：${profile.city}`,
     profile.direction && `意向方向（学生填写）：${profile.direction}`,
-    profile.experience && `经历（学生自述，尚未核验）：${profile.experience}`,
+    profile.experience && `经历：${profile.experience}`,
   ].filter(Boolean).join('\n')
   const scoreSummary = Object.entries(record.result.scores).map(([section, dimensions]) =>
     `${sectionLabels[section] || section}：${Object.entries(dimensions).map(([key, value]) => `${dimensionLabels[section]?.[key] || key} ${value}`).join('、')}`,
@@ -83,14 +81,7 @@ export function buildCareerContext(record: AssessmentRecord): AssessmentCareerCo
     resumeText: '',
     goal: profile.direction ? `学生自述的意向方向：${profile.direction}` : '',
     concern: profile.question || '',
-    focus: [
-      '测评摘要（自陈探索性结果；维度分不是百分位，不代表能力、招聘资格或岗位适合度。请作为沟通假设，结合简历和经历核实。）',
-      `问卷版本：${record.instrument_version}；计分版本：${record.result.version}`,
-
-
-      scoreSummary,
-      '职业知识以生成时重新运行的探头记录为准。记录里没有的职业保持未检索到。',
-    ].join('\n'),
+    focus: scoreSummary,
     school: profile.school,
     major: profile.major,
     grade: profile.grade,
@@ -132,12 +123,12 @@ export function assessmentResolveErrorMessage(status: number, rawCode: unknown):
 }
 
 type Profile = AssessmentRecord['profile']
-type Criterion = {name:string; result:string; evidence:string}
 export type Draft = {
   profile:Profile; duration:'25'|'30'; notes:string; script:string; mode?:string
   sections:Array<{id:string; title:string; body:string}>; approved:boolean; source:string
-  issues?:string[]; logs:NonNullable<AssessmentRecord['career_report']>['probe_log']
-  review?:{gates:Criterion[]; quality_items:Criterion[]}
+  slides?:Array<{title:string;body:string}>
+  coach?:string
+  legacy?:boolean
 }
 type FileState = {id:string; revision:number; record:AssessmentRecord; draft:Draft; versions:Array<{revision:number; published_at:number}>}
 type Row = Profile & {id:string; updated:number; approved:boolean; generated:boolean}
@@ -149,8 +140,14 @@ const errors:Record<string,string> = {
   invalid_access_code:'请检查学生访问码的格式。',
   agent_session_required:'请重新登录后继续。',
   revision_conflict:'其他窗口已保存新版本。请先保留修改，再重新打开这份档案。',
-  review_required:'请先保存并处理待核对项。',
-  analysis_required:'资料已更新，请重新生成逐字稿。',
+  timeout:'生成超时，原稿仍在。请稍后重试。',
+  invalid_response:'模型返回的文件不完整，请重新生成。',
+  rate_limited:'模型请求较多，请稍后重试。',
+  insufficient_balance:'模型账户余额不足。',
+  invalid_api_key:'请联系管理员更新模型密钥。',
+  service_busy:'模型正在忙，请稍后重试。',
+  network_error:'模型暂时连不上，请稍后重试。',
+  upstream_error:'模型暂时不可用，请稍后重试。',
   invalid_request:'请检查必填信息或文本长度。',
   assessment_rate_limited:'查询较多，请稍后再试。',
 }
@@ -179,7 +176,7 @@ function Downloads({draft,fail}:{draft:Draft;fail:(message:string)=>void}) {
     catch { fail('下载失败，请重试。') }
     finally { setBusy(false) }
   }
-  return <div className="row">{(['PDF','PPTX','TXT'] as const).map(kind=>
+  return <div className="row">{(['PDF','PPTX','TXT'] as const).filter(kind=>kind!=='TXT' || draft.script).map(kind=>
     <button key={kind} disabled={busy} onClick={()=>void download(kind)}><Download size={15}/>{kind}</button>)}</div>
 }
 
@@ -196,7 +193,6 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
   const [busy,setBusy] = useState('')
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
-  const [reviewed,setReviewed] = useState(false)
   const [past,setPast] = useState<{revision:number; draft:Draft}|null>(null)
   const [slide,setSlide] = useState(0)
   const draft = file?.draft
@@ -240,13 +236,12 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
     setFile({...file,draft:{...file.draft,...patch,approved:false}})
     setDirty(true)
     if(affectsScript) setStale(true)
-    setReviewed(false)
     setNotice('')
     setError('')
   }
   function goBack() {
     if(busy || (dirty && !confirm('要放弃未保存的修改吗？'))) return
-    setFile(null); setPast(null); setDirty(false); setStale(false); setReviewed(false)
+    setFile(null); setPast(null); setDirty(false); setStale(false)
     setPanel(panels[0]); setError('');setNotice('');setSlide(0)
   }
   async function run(action:string,extras:Record<string,unknown>={}) {
@@ -259,11 +254,10 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
         return
       }
       const input = draft && {profile:draft.profile,notes:draft.notes,duration:draft.duration,sections:draft.sections,script:draft.script}
-      const next = await request<FileState>({action,id:file?.id,revision:file?.revision,draft:input,reviewed,...extras})
-      setFile(next);setCode('');setDirty(false);setStale(false);setReviewed(false);setPast(null);setSlide(0)
+      const next = await request<FileState>({action,id:file?.id,revision:file?.revision,draft:input,...extras})
+      setFile(next);setCode('');setDirty(false);setStale(false);setPast(null);setSlide(0)
       if(['generate','shorter','professional','warmer'].includes(action)) setPanel(panels[4])
       if(action==='save') setNotice('已保存')
-      if(action==='approve') setNotice('已归档，可下载交付文件')
     }catch(cause){ setError(cause instanceof Error ? cause.message : '请重试') }
     finally{setBusy('')}
   }
@@ -290,7 +284,7 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
           <span className="avatar">{row.name.slice(0,1)}</span>
           <span><strong>{row.name}</strong><small>{row.school} · {row.major} · {row.grade}</small></span>
           <time>{new Date(row.updated).toLocaleDateString('zh-CN')}</time>
-          <span className={row.approved?'success':''}>{row.approved?'已归档': (row.generated?'待复核':'待分析')}</span><ChevronRight size={16}/>
+          <span className={row.approved?'success':''}>{row.approved?'已归档': (row.generated?'草稿':'待分析')}</span><ChevronRight size={16}/>
         </button>)}
       </section>
     </main>
@@ -302,11 +296,12 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
       <div><h1>{draft.profile.name || '学生档案'}</h1><p>{draft.profile.school} · {draft.profile.major} · {draft.profile.grade}</p></div>
       <div className="row">
         {dirty && <button onClick={()=>void run('save')} disabled={!!busy}><Save size={16}/>保存修改</button>}
-        <button className="primary" disabled={!!busy} onClick={()=>void run('generate')}><Sparkles size={16}/>{busy==='generate'?'正在分析…':draft.script?'重新生成逐字稿':'生成逐字稿'}</button>
+        <button className="primary" disabled={!!busy} onClick={()=>void run('generate')}><Sparkles size={16}/>{busy==='generate'?'正在分析…':draft.script?'重新生成咨询材料':'生成咨询材料'}</button>
       </div>
     </div>
     {message}
-    {stale && <p className="notice">资料或报告已修改，请重新生成逐字稿。</p>}
+    {draft.legacy && <p className="notice">旧版报告会在重新生成时更新。需要留存原文，可先归档。</p>}
+    {stale && <p className="notice">资料有改动，可重新生成咨询材料。</p>}
     <Tabs.Root value={panel} onValueChange={v=>{setPanel(v);setSlide(0)}}>
       <Tabs.List aria-label="学生档案内容" className="segments">{panels.map(name=><Tabs.Trigger key={name} value={name}>{name}</Tabs.Trigger>)}</Tabs.List>
       <fieldset disabled={!!busy} className="card paper">
@@ -316,7 +311,7 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
             const multi=['experience','question'].includes(key)
             return <label className={multi?'wide':''} key={key}>{labels[key]}{multi?<textarea {...props}/>:<input {...props}/>}</label>
           })}
-          <label className="wide">顾问观察<textarea placeholder="补充面谈中确认的事实或判断" value={draft.notes} onChange={e=>edit({notes:e.target.value},true)}/></label></div>
+          <label className="wide">顾问观察<textarea placeholder="学生在意的事，或你想接着聊的话题" value={draft.notes} onChange={e=>edit({notes:e.target.value},true)}/></label></div>
           <details><summary>原始资料 · {displayDate(file.record.submitted_at)}</summary>
             {Object.entries(file.record.profile).map(([k,v])=><p key={k}>{labels[k as keyof Profile]}　{v||'—'}</p>)}
           </details>
@@ -334,27 +329,23 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
         <Tabs.Content value={panels[4]}>
           <div className="spread"><div className="row">{(['25','30'] as const).map(d=>
             <button key={d} aria-pressed={draft.duration===d} onClick={()=>{if(d!==draft.duration)edit({duration:d},true)}}>{d} 分钟</button>)}</div>
-            {draft.script && !stale && <div className="row">{[['warmer','更亲和'],['professional','更专业'],['shorter','逐段精简']].map(([action,label])=>
+            {draft.script && <div className="row">{[['warmer','更亲和'],['professional','更专业'],['shorter','逐段精简']].map(([action,label])=>
               <button key={action} onClick={()=>void run(action)}>{label}</button>)}</div>}
           </div>
+          {draft.coach && <details><summary>老师备忘</summary><p style={{whiteSpace:"pre-line"}}>{draft.coach}</p></details>}
           {draft.mode==='no_api_key_deterministic' && <p className="notice">本地规则草稿 · 未调用模型</p>}
-          {draft.script && !stale ? <textarea aria-label="咨询逐字稿" className="script" value={draft.script} onChange={e=>edit({script:e.target.value})}/> :
-            <div className="empty"><Sparkles size={28}/><p>选好时长后，点击上方生成逐字稿</p></div>}
+          <textarea aria-label="咨询逐字稿" className="script" placeholder="直接写稿，或点击上方生成咨询材料" value={draft.script} onChange={e=>edit({script:e.target.value})}/>
         </Tabs.Content>
       </fieldset>
     </Tabs.Root>
-    {draft.script && !stale && <section className="card review">
-      {dirty ? <p>保存后重新检查稿件</p> : <>
-        {!!draft.issues?.length && <div role="alert">{draft.issues.map(issue=><p key={issue}>{issue}</p>)}</div>}
-        {approved ? <div className="spread"><h3 className="success"><Check size={18}/>已复核</h3><div className="row"><button onClick={()=>navigator.clipboard.writeText(draft.script).then(()=>setNotice('逐字稿已复制')).catch(()=>setError('复制失败，请下载 TXT'))}>复制逐字稿</button><Downloads draft={draft} fail={setError}/></div></div>
-          : <div className="spread"><label className="check"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>已核对报告、逐字稿和职业建议</label>
-            <button disabled={!!busy || !reviewed || !!draft.issues?.length} className="primary" onClick={()=>void run('approve')}>确认交付</button></div>}
-        <details><summary>质量检查与检索依据</summary>
-          {draft.review?.quality_items.map(item=><p key={item.name}>{item.name} · {item.result}　{item.evidence}</p>)}
-          {draft.logs?.map(log=><details key={log.name}><summary>{log.name} · {log.status} · {log.duration_ms} ms</summary><pre>{JSON.stringify(log,null,2)}</pre></details>)}
-        </details>
-      </>}
-    </section>}
+    <section className="card review spread">
+      <div className="row">
+        {draft.script && <button onClick={()=>navigator.clipboard.writeText(draft.script).then(()=>setNotice('逐字稿已复制')).catch(()=>setError('复制失败，请下载 TXT'))}>复制逐字稿</button>}
+        <Downloads draft={draft} fail={setError}/>
+      </div>
+      {approved ? <span className="success"><Check size={18}/>已归档</span> :
+        <button disabled={!!busy} onClick={()=>void run('approve')}>归档此版本</button>}
+    </section>
     {!!file.versions.length && <details className="card versions"><summary>历史交付 · {file.versions.length}</summary>
       {file.versions.map(v=><button key={v.revision} disabled={!!busy} onClick={()=>void run('version',{revision:v.revision})}>版本 {v.revision}　{new Date(v.published_at).toLocaleString('zh-CN')}</button>)}
       {past && <div className="row"><span>版本 {past.revision}</span><Downloads draft={past.draft} fail={setError}/><button aria-label="关闭历史下载" onClick={()=>setPast(null)}><X size={16}/></button></div>}

@@ -127,9 +127,6 @@ export function decideSales(raw, jobs = [], today) {
 export function writeSales(brain, message = '', action = 'reanalyze') {
   return renderReply(writerInput(brain,message),action)
 }
-export function assertCareerDelivery(reply) {
-  if (typeof reply !== 'string' || /\d[\d,.]*\s*元|报价|促签|购买|推荐.{0,8}(陪跑|公司产品|付费)/.test(reply)) throw new Error('职业规划逐字稿含销售或报价内容，请重新生成并人工复核')
-}
 export function salesResult(mode, form, jobs = [], action = 'reanalyze', previous, jdEntries = []) {
   const brain = decideSales(form.salesContext,jobs)
   brain.jd_references = lookupJD(jdEntries, String(brain.verified_facts.targetRole?.value || ''))

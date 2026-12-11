@@ -1,8 +1,6 @@
 import { AssessmentError, normalizeAccessCode, accessCodeDigest } from './store.mjs'
-import { buildCareerReport } from '../career-knowledge/report.mjs'
-import { runProbes, profileFromForm } from '../career-knowledge/probes.mjs'
-import { evaluateDelivery } from '../career-knowledge/quality.mjs'
-import { assertCareerDelivery } from '../sales.mjs'
+import { buildCareerReport, composeMaterials } from '../career-knowledge/report.mjs'
+import { requestConsultation } from '../career-knowledge/deliver.mjs'
 
 function valid(condition) {
   if (!condition) throw new AssessmentError('invalid_request', 400)
@@ -17,7 +15,6 @@ function readProfile(profile) {
   valid(profile)
   const fields = { name: 80, school: 200, major: 200, grade: 80, city: 200, direction: 500, experience: 4000, question: 2000 }
   const data = Object.fromEntries(Object.entries(fields).map(([key, limit]) => [key, clean(profile[key] ?? '', limit)]))
-  valid(data.name && data.major && data.school && data.grade)
   return data
 }
 
@@ -36,14 +33,6 @@ function summary(draft) {
   return { name, school, major, grade, approved: draft.approved, generated: !!draft.script }
 }
 
-function checkReport(sections) {
-  for (const { body } of sections) {
-    try { assertCareerDelivery(body) } catch { return false }
-    if (!body || /职业适配率|匹配度\s*\d|保证录用|保证入职/.test(body)) return false
-  }
-  return true
-}
-
 export async function deliveryRequest(body, { db, cipher, secret, resolve, generate }) {
   const { action } = body
   if (action === 'list') return directory(db, cipher, body.offset ?? 0)
@@ -54,7 +43,7 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
     const record = await resolve(code)
     id = await accessCodeDigest(code, secret)
     const draft = { profile: readProfile(record.profile), notes: '', duration: '30', script: '', approved: false,
-      sections: record.career_report.sections, source: record.career_report.source, logs: record.career_report.probe_log || [] }
+      ...composeMaterials(buildCareerReport(record), null, {}), edits: {}, source: '' }
     const original = { profile: record.profile, answers: record.answers, result: record.result,
       instrument_version: record.instrument_version, submitted_at: record.submitted_at }
     await db.prepare('INSERT INTO assessment_delivery (id,record_cipher,summary_cipher,draft_cipher,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING')
@@ -73,6 +62,7 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
     return { draft: await cipher.open(version.draft_cipher, 'draft:' + id + ':' + body.revision) }
   }
   const versions = async () => (await db.prepare('SELECT revision,published_at FROM assessment_delivery_versions WHERE id=? ORDER BY revision DESC').bind(id).all()).results
+  previous.legacy ??= !previous.edits
   if (action === 'open' || action === 'unlock') return { id, revision: row.revision, record, draft: previous, versions: await versions() }
 
   valid(['save','generate','approve','shorter','warmer','professional'].includes(action))
@@ -82,42 +72,37 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
   const profile = readProfile(input.profile)
   const notes = clean(input.notes, 4000)
   const duration = input.duration
-  const profileChanged = JSON.stringify(profile) !== JSON.stringify(previous.profile)
-  const changed = profileChanged || notes !== previous.notes
   const report = buildCareerReport({ profile, result: record.result })
-  const baseline = profileChanged ? buildCareerReport({profile:previous.profile, result:record.result}) : report
+  const edits = { ...previous.edits }
+  const profileChanged = JSON.stringify(profile) !== JSON.stringify(previous.profile)
   const sections = report.sections.map((section, i) => {
     valid(input.sections?.[i]?.id === section.id)
     const body = clean(input.sections[i].body, 16000)
-    // Refresh generated chapters while retaining the teacher's own revisions.
-    return body === baseline.sections[i].body ? section : { ...section, body }
+    if (body !== previous.sections[i].body) edits[section.id] = body
+    if (profileChanged && section.id === 'background' && !Object.hasOwn(edits, section.id)) return section
+    return { ...section, body }
   })
-  const changedReport = JSON.stringify(sections) !== JSON.stringify(previous.sections)
-  const stale = changed || changedReport || duration !== previous.duration
-  const draft = { profile, notes, duration, sections, source: report.source, approved: false,
-    script: stale || !previous.script ? '' : clean(input.script, 64000), logs: report.probe_log, mode: stale ? '' : previous.mode }
-  const form = { school: profile.school, major: profile.major, grade: profile.grade, city: profile.city,
-    goal: profile.direction, experience: profile.experience, concern: profile.question, teacherNotes: notes,
-    duration, scores: record.result.scores, focus: sections.map(s => s.title + '：' + s.body).join('\n').replaceAll(profile.name, '同学') }
-  const normalized = profileFromForm(form)
-  const probe = runProbes(normalized)
+  const draft = {
+    legacy: action !== 'generate' && previous.legacy,
+    profile, notes, duration, sections, edits, source:previous.source, approved:action === 'approve',
+    script:clean(input.script ?? '', 64000), mode:previous.mode, coach:previous.coach, slides:previous.slides,
+  }
   if (action !== 'save' && action !== 'approve') {
-    if (action !== 'generate' && !draft.script) throw new AssessmentError('analysis_required', 409)
-    const result = await generate(form, action === 'generate' ? 'reanalyze' : action, draft.script)
+    const generateAll = action === 'generate'
+    const form = { school:profile.school, major:profile.major, grade:profile.grade, city:profile.city,
+      goal:profile.direction, experience:profile.experience, concern:profile.question, teacherNotes:notes,
+      duration, scores:record.result.scores, includeMaterials:generateAll,
+      focus: Object.entries(edits).map(([id, text])=> id + '　' + text).join('\n') }
+    if (profile.name) form.focus = form.focus.replaceAll(profile.name, '同学')
+    const result = await requestConsultation(() =>
+      generate(form, generateAll ? 'reanalyze' : action, generateAll ? '' : draft.script))
     draft.script = clean(result.recommended_reply, 64000)
     draft.mode = result.execution_path
-    draft.logs = result.probe_log
-  } else if (!stale && previous.logs) draft.logs = previous.logs
-  if (draft.script) {
-    draft.review = evaluateDelivery(draft.script, { ...probe, logs: draft.logs }, normalized)
-    draft.issues = [...new Set([...draft.review.gates, ...draft.review.quality_items]
-      .filter(g => g.result === '未通过').map(g => g.evidence))]
-    if (!checkReport(sections)) draft.issues.push('请核对报告内容及销售用语')
-    try { assertCareerDelivery(draft.script) } catch { draft.issues.push('请移除逐字稿中的销售用语') }
-  }
-  if (action === 'approve') {
-    if (!draft.script || draft.issues.length || body.reviewed !== true) throw new AssessmentError('review_required', 422)
-    draft.approved = true
+    if (typeof result.coach === 'string') draft.coach = result.coach
+    if (generateAll) {
+      Object.assign(draft, composeMaterials(report, result.materials, edits))
+      draft.source = report.source
+    }
   }
   const revision = row.revision + 1
   const now = Date.now()

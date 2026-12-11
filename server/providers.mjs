@@ -1,6 +1,5 @@
 import { normalizeResult } from './schemas.mjs'
-import { careerForm, careerInstruction, deliverCareer, profileFromForm, runProbes } from '../shared/career-knowledge/deliver.mjs'
-import { evaluateDelivery } from '../shared/career-knowledge/quality.mjs'
+import { careerForm, careerInstruction, deliverCareer } from '../shared/career-knowledge/deliver.mjs'
 
 export class MockProvider {
   constructor() { this.demoMode = true }
@@ -8,7 +7,7 @@ export class MockProvider {
     if (mode !== 'career_script' && action !== 'reanalyze' && snapshot?.internal_analysis) return this.refine(mode, snapshot, action)
     if (mode === 'career_script') {
       const delivered = deliverCareer(careerForm(form), action, snapshot?.recommended_reply)
-      return { ...normalizeResult(delivered, mode), probe_log: delivered.probe_log, quality_review: delivered.quality_review, execution_path: delivered.execution_path }
+      return { ...normalizeResult(delivered, mode), coach: delivered.coach, execution_path: delivered.execution_path }
     }
     if (mode === 'product_consultation') return normalizeResult(this.product(form), mode)
     return normalizeResult(this.student(form), mode)
@@ -49,18 +48,17 @@ export class DeepSeekProvider {
       knowledge = { text: knowledge.text + '\n' + careerInstruction(form, action) }
       snapshot = snapshot?.recommended_reply ? { recommended_reply: snapshot.recommended_reply } : undefined
     }
-    const careerBoundary = mode === 'career_script' ? '职业规划交付边界：全程零销售，不提产品、价格、促签或购买。学生背景、简历、目标和顾问观察均按输入原文使用；未知经历、招聘要求、企业岗位和结果不得补造。测评维度是自陈探索信息，不代表能力、招聘资格或岗位适合度，也不得推导未经验证的百分位；将测评模式表述为待核实的沟通假设，并结合简历及顾问核实信息。职业名称只能来自用户消息中的 probe_log。状态为 not_found、error 或 skipped 时不得补写该探头没有返回的职业。不得把检索顺序写成适合程度或总分。' : ''
-    const system = `你是本地求职老师工作台的结构化输出引擎。严格遵守以下公开知识，只输出 JSON，不输出 Markdown 代码围栏。任务模式：${mode}。${careerBoundary}action=${action}。${action !== 'reanalyze' ? '这是语言回炉，必须锁定快照中的判断、事实、价格、风险、人工核验状态，只修改措辞、语气和长度。' : ''}\n${knowledge.text}`
-    const probe = mode === 'career_script' ? runProbes(profileFromForm(form)) : null
-    const user = JSON.stringify({ form, probe_log: probe?.logs, snapshot: action === 'reanalyze' ? undefined : snapshot })
-    const response = await fetch(`${this.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` }, body: JSON.stringify({ model: this.model, temperature: 0.2, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) })
-    if (!response.ok) throw new Error(`模型服务返回 HTTP ${response.status}`)
+    const system = mode === 'career_script' ? knowledge.text : `你是本地求职老师工作台的结构化输出引擎。严格遵守以下公开知识，只输出 JSON，不输出 Markdown 代码围栏。任务模式：${mode}。action=${action}。${action !== 'reanalyze' ? '这是语言回炉，必须锁定快照中的判断、事实、价格、风险、人工核验状态，只修改措辞、语气和长度。' : ''}\n${knowledge.text}`
+    const user = JSON.stringify({ form, snapshot: action === 'reanalyze' ? undefined : snapshot })
+    const response = await fetch(`${this.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` }, body: JSON.stringify({ model: this.model, temperature: mode === 'career_script' ? 0.65 : 0.2, ...(mode === 'career_script' ? { response_format: { type:'json_object' }, thinking: { type:'disabled' } } : {}), messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) })
+    if (!response.ok) throw Object.assign(new Error(`模型服务返回 HTTP ${response.status}`), {
+      errorType: response.status >= 500 ? 'upstream_error' : response.status === 429 ? 'rate_limited' : 'bad_request',
+    })
     const data = await response.json(); const content = data?.choices?.[0]?.message?.content
     if (typeof content !== 'string') throw new Error('模型没有返回内容')
     const clean = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
-    const normalized = normalizeResult(JSON.parse(clean), mode)
-    if (!probe) return normalized
-    const profile = profileFromForm(form)
-    return { ...normalized, probe_log: probe.logs, quality_review: evaluateDelivery(normalized.recommended_reply, probe, profile), execution_path: 'deepseek' }
+    const parsed = JSON.parse(clean)
+    if (mode !== 'career_script') return normalizeResult(parsed, mode)
+    return { ...normalizeResult({ ...parsed, internal_analysis:{} }, mode), coach:typeof parsed.coach === 'string' ? parsed.coach : undefined, materials:parsed.materials, execution_path:'deepseek' }
   }
 }

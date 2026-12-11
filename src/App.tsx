@@ -1,7 +1,7 @@
 import { agentAccessMessage, satisfiedConditions } from './lib/runtime-status'
 import { useEffect, useState } from 'react'
 import type { FormState, RefinementAction, Result, TaskMode } from './types'
-import { hasForbiddenClaim, isCareerScriptClean, modeLabel } from './lib/guards'
+import { hasForbiddenClaim, modeLabel } from './lib/guards'
 import CareerDeliveryPanel from './CareerDeliveryPanel'
 import { ArrowRight, MessagesSquare, NotebookPen, BriefcaseBusiness, ContactRound, FileText } from 'lucide-react'
 
@@ -42,7 +42,6 @@ function Composer({ mode }: { mode: TaskMode }) {
   const actionButtons: Array<[RefinementAction, string]> = [['regenerate', '重新生成'], ['warmer', '更亲和'], ['professional', '更专业'], ['shorter', '更简短']]
   async function generate(action: RefinementAction = 'reanalyze') {
     if (mode !== 'career_script' && !form.studentMessage.trim()) { setError('请先填写学生原话。'); return }
-    if (mode === 'career_script' && !form.basicSituation.trim() && !form.resumeText.trim() && !form.goal.trim()) { setError('请至少填写学生基本情况、简历文字或目标。'); return }
     setLoading(true); setError(''); setNotice(''); setCopied(false)
     try {
       const response = await fetch('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'include', body: JSON.stringify({ mode, form, action, snapshot: action === 'reanalyze' ? undefined : result }) })
@@ -56,7 +55,7 @@ function Composer({ mode }: { mode: TaskMode }) {
       if (!response.ok) throw new Error(formatApiError(payload, '生成失败，请稍后重试。'))
       setResult(payload as Result)
 
-      if ((payload as Result).execution_mode === 'real_model') setNotice('模型草稿 · 待复核')
+      if ((payload as Result).execution_mode === 'real_model') setNotice(mode === 'career_script' ? '' : '模型草稿 · 待复核')
       if ((payload as Result).execution_mode === 'rules_with_model_explanation') setNotice('规则草稿 · 模型辅助分析')
       if ((payload as Result).execution_mode === 'rules') setNotice('规则草稿 · 未调用模型')
       if ((payload as Result).demo_mode) setNotice('当前为演示模式，未调用真实模型。')
@@ -85,10 +84,6 @@ function Composer({ mode }: { mode: TaskMode }) {
 
   async function copyReply() {
     if (!result) return
-    if (mode === 'career_script' && (!isCareerScriptClean(result.recommended_reply) || hasForbiddenClaim(result.recommended_reply))) {
-      setError('请先核对稿件中的销售用语或承诺。')
-      return
-    }
     try { await navigator.clipboard.writeText(result.recommended_reply) }
     catch { setError('复制失败，请选中文本复制。'); return }
     setCopied(true); setTimeout(() => setCopied(false), 1600)
@@ -110,7 +105,7 @@ function Composer({ mode }: { mode: TaskMode }) {
           <TextArea label="简历文字" value={form.resumeText} onChange={(v) => update('resumeText', v)} placeholder="选填：粘贴已经脱敏的简历文字" />
           <TextArea label="意向行业和岗位" value={form.goal} onChange={(v) => update('goal', v)} placeholder="行业、岗位、地区和时间" />
           <TextArea label="学生当前困惑" value={form.concern} onChange={(v) => update('concern', v)} placeholder="学生最希望这次沟通解决什么" />
-          <TextArea label="顾问观察" value={form.teacherNotes} onChange={(v) => update('teacherNotes', v)} placeholder="补充面谈中确认的事实或判断" />
+          <TextArea label="顾问观察" value={form.teacherNotes} onChange={(v) => update('teacherNotes', v)} placeholder="学生在意的事，或你想接着聊的话题" />
           <div className="grid two"><label className="field"><span>目标沟通时长</span><select value={form.duration} onChange={(e) => update('duration', e.target.value)}><option value="30">30 分钟</option><option value="25">25 分钟</option></select></label></div>
           <TextArea label="测评摘要与顾问关注点" value={form.focus} onChange={(v) => update('focus', v)} placeholder="希望重点讨论的内容" />
 
@@ -126,10 +121,11 @@ function Composer({ mode }: { mode: TaskMode }) {
           {result.sales_brain && <section className="card"><h2>{result.sales_brain.current_stage}</h2><p>客户渠道：{result.sales_brain.source_channel}；咨询者：{result.sales_brain.customer_role}</p><details open><summary>内部诊断 · 已确认事实与通关证据</summary><p>以下是已录入的事实及证据；布尔值为否或格式无效的事实不表示通关。</p><ul>{Object.entries(result.sales_brain.verified_facts).map(([key,item])=><li key={key}>{key}：{String(item.value)}；依据：{item.evidence}</li>)}</ul><List label="已满足的匹配条件" items={satisfiedConditions(result.sales_brain)} /><List label="尚缺或无效的匹配条件" items={result.sales_brain.missing_information} /><p>申请意愿：{result.sales_brain.verified_facts.applicationIntent?.value === true ? '已满足' : '未满足'}；付费服务性质认知：{result.sales_brain.verified_facts.serviceNatureKnown?.value === true ? '已满足' : '未满足'}；{result.sales_brain.customer_role === '家长' ? `学生参与意愿：${result.sales_brain.verified_facts.studentParticipation?.value === true ? '已满足' : '未满足'}；家长与学生目标一致：${result.sales_brain.verified_facts.goalsAligned?.value === true ? '已满足' : '未满足'}` : '学生本人咨询，不使用家长附加条件'}</p></details><p>{result.sales_brain.transition_reason}</p><p>下一步：{result.sales_brain.next_best_action}</p><p>建议只问：{result.sales_brain.next_best_question}</p><p>价值共识：{result.sales_brain.value_alignment_status}</p>{result.sales_brain.jd_references.map((entry,index)=>{ const ref=entry as {role:string;label:string;duties:string[];skills:string[]}; return <div key={index}><strong>{ref.role} · {ref.label}</strong><List label="职责参考" items={ref.duties} /><List label="能力参考，非企业硬门槛" items={ref.skills} /></div>})}<p>匹配条件：{result.sales_brain.match_ready?'充分，可核实岗位':'待补充'}；项目报价：{result.sales_brain.quote_allowed?'仅限已确认项目':'未满足'}</p><p>规则判断草稿，须人工审阅。仅显示已接入的资料；行业参考不等于企业正式JD。</p>{result.sales_brain.matches.map(job=><div key={job.job_id}><h3>{job.title} · {job.job_id}</h3><p>{job.company}；{job.start_window}</p><List label="适配依据" items={job.fit_reasons} /><List label="不适配条件" items={job.disqualifiers} /><List label="尚待确认" items={job.pending_confirmation} /><p>建议核实：{job.next_verification_question}</p><p>具体到岗：{job.confirmed_start_date || '待项目方确认'}；售价：{result.sales_brain?.quote_allowed && job.eligible && job.price_confirmed ? `${job.customer_price}元` : '不得自动确认报价'}</p></div>)}{result.model_commentary && <div><strong>模型解释 · 内部参考，不作为已确认事实</strong><p>{result.model_commentary}</p></div>}</section>}
 
 
+          {mode === 'career_script' && result.coach && <details className="card"><summary>老师备忘</summary>{result.coach}</details>}
           <section className="card reply-card"><div className="card-heading"><div><h2>{mode === 'career_script' ? '逐字稿' : '回复草稿'}</h2></div><button className="copy" onClick={copyReply}>{copied ? '已复制' : '复制回复'}</button></div><textarea className="reply-editor" value={result.recommended_reply} onChange={(e) => setResult({ ...result, recommended_reply: e.target.value })} /><div className="refine-row">{actionButtons.map(([action, label]) => <button key={action} onClick={() => generate(action)} disabled={loading}>{label}</button>)}<button className="reanalyze" onClick={() => generate('reanalyze')} disabled={loading}>重新分析</button></div><p className="hint"></p></section>
-          <section className="card internal-card"><div className="card-heading"><div><h2>内部判断</h2></div><span className="warning-pill">内部参考，请勿复制给学生</span></div><div className="analysis-grid"><Info label="学生类型" value={result.internal_analysis.student_type} /><Info label="当前阶段" value={result.internal_analysis.current_stage} /><Info label="核心需求" value={result.internal_analysis.core_need} /><Info label="本轮目标" value={result.internal_analysis.reply_goal} /></div><List label="缺失信息" items={result.internal_analysis.missing_information} /><List label="风险" items={result.internal_analysis.risk_flags} /><div className={result.internal_analysis.manual_review_required ? 'manual required-manual' : 'manual'}><strong>{result.internal_analysis.manual_review_required ? '需要人工确认' : '暂不需要人工确认'}</strong>{result.internal_analysis.manual_review_reason && <span>{result.internal_analysis.manual_review_reason}</span>}</div>{result.uncertain_items.length > 0 && <List label="待核验项" items={result.uncertain_items} />}</section>
+          {mode !== 'career_script' && <section className="card internal-card"><div className="card-heading"><div><h2>内部判断</h2></div><span className="warning-pill">内部参考，请勿复制给学生</span></div><div className="analysis-grid"><Info label="学生类型" value={result.internal_analysis.student_type} /><Info label="当前阶段" value={result.internal_analysis.current_stage} /><Info label="核心需求" value={result.internal_analysis.core_need} /><Info label="本轮目标" value={result.internal_analysis.reply_goal} /></div><List label="缺失信息" items={result.internal_analysis.missing_information} /><List label="风险" items={result.internal_analysis.risk_flags} /><div className={result.internal_analysis.manual_review_required ? 'manual required-manual' : 'manual'}><strong>{result.internal_analysis.manual_review_required ? '需要人工确认' : '暂不需要人工确认'}</strong>{result.internal_analysis.manual_review_reason && <span>{result.internal_analysis.manual_review_reason}</span>}</div>{result.uncertain_items.length > 0 && <List label="待核验项" items={result.uncertain_items} />}</section>}
           {mode === 'product_consultation' && <section className="card product-summary"><div className="card-heading"><div><h2>产品核验摘要</h2></div><span className="warning-pill">发送前人工复核</span></div><div className="analysis-grid"><Info label="适配度" value={result.internal_analysis.product_fit || '待判断'} /><Info label="报价状态" value={result.internal_analysis.quote_status || '待判断'} /><Info label="服务范围" value={result.internal_analysis.service_scope || '待核验'} /></div><List label="关键限制" items={result.internal_analysis.key_limits || []} /></section>}
-          <section className="facts"><span>依据</span>{result.facts_used.map((fact) => <em key={fact}>{fact}</em>)}{hasForbiddenClaim(result.recommended_reply) && <b className="danger">检测到需复核表达</b>}{mode === 'career_script' && !isCareerScriptClean(result.recommended_reply) && <b className="danger">逐字稿疑似包含产品/报价词，请人工复核</b>}</section>
+          {mode !== 'career_script' && <section className="facts"><span>依据</span>{result.facts_used.map((fact) => <em key={fact}>{fact}</em>)}{hasForbiddenClaim(result.recommended_reply) && <b className="danger">检测到需复核表达</b>}</section>}
         </> : <div className="empty card"><FileText size={36} strokeWidth={1.4} /><h2>{mode === 'career_script' ? '逐字稿预览' : '回复预览'}</h2><p>生成后在这里编辑和复制</p></div>}
       </section>
     </main>

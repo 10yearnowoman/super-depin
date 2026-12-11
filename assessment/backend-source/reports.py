@@ -1,4 +1,4 @@
-"""PDF, PPTX, and talk track rendered from the shared eight-section report."""
+"""PDF, PPTX, and talk track from the shared consultation."""
 import json
 from pathlib import Path
 from career_report import shared_sections
@@ -67,7 +67,6 @@ def make_pdf(path, student, result, report):
     header('职业发展测评报告')
     y = 730
     y = _para(c, f"学生：{name}    院校：{student.get('school', '未填写')}    专业：{student.get('major', '未填写')}", 37, y, width=46, sz=11)
-    y = _para(c, '本报告按八节讨论兴趣、行为方式和价值，不计算综合分，也不把美国职业资料写成中国招聘事实。', 37, y - 8, width=46, sz=10)
     for section in report['sections']:
         if y < 120:
             c.showPage()
@@ -97,11 +96,8 @@ def make_pptx(path, student, result, report):
     presentation.slide_width = Inches(13.333)
     presentation.slide_height = Inches(7.5)
     name = student.get('name', '同学')
-    slides = [('职业发展测评', f"{name} · {student.get('school', '')} · {student.get('major', '')}")]
-    for section in report['sections']:
-        text = section['body']
-        for start in range(0, len(text), 360):
-            slides.append((section['title'], text[start:start + 360]))
+    pages = report.get('slides') or shared_sections(student, result)['slides']
+    slides = [(page['title'], page['body']) for page in pages]
     for index, (title, body) in enumerate(slides, start=1):
         slide = presentation.slides.add_slide(presentation.slide_layouts[6])
         background = slide.background.fill

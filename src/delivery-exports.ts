@@ -19,6 +19,7 @@ function wrap(text:string, width:number) {
 }
 
 export function slidePages(draft:Draft) {
+  if(draft.slides?.length) return draft.slides
   const {name,school,major,grade}=draft.profile
   const slides=[{title:name+'的职业规划',body:[school,major,grade].join(' · ')}]
   for(const section of draft.sections) {
@@ -77,7 +78,7 @@ async function pdf(draft:Draft,name:string) {
   start()
   draw(draft.profile.name+'的职业规划',32,700)
   y+=58
-  for(const chapter of [...draft.sections,{ title:'资料来源',body:draft.source||'' }]){
+  for(const chapter of draft.source ? [...draft.sections,{title:'资料来源',body:draft.source}] : draft.sections){
     if(y>990){end();start()}
     draw(chapter.title,23,600,'#172134')
     y+=42
@@ -93,7 +94,6 @@ async function pdf(draft:Draft,name:string) {
 }
 
 export async function exportFile(draft:Draft,kind:ExportKind) {
-  if(!draft.approved)throw new Error('请先复核')
   const name=draft.profile.name.replace(/[\\/:*?"<>|]/g,'_')+'-职业规划'
   if(kind==='PPTX')return presentation(draft,name)
   if(kind==='PDF')return pdf(draft,name)

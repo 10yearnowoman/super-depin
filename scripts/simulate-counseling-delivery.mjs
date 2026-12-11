@@ -52,9 +52,7 @@ const deliveries = profiles.map(profile => {
     r_code: scored.r_code,
     top_values: scored.top_values,
     execution_path: delivered.execution_path,
-    probe_decision: delivered.probe_decision,
-    probe_log: delivered.probe_log,
-    quality_review: delivered.quality_review,
+    slides: report.slides,
     recommended_reply: delivered.recommended_reply,
     report_sections: report.sections,
   }
@@ -70,8 +68,8 @@ const payload = {
     student_has_career_direction: filesFor('student_reply').includes('agent/knowledge/career_direction.md'),
     career_has_career_direction: filesFor('career_script').includes('agent/knowledge/career_direction.md'),
     career_has_pricing: filesFor('career_script').includes('agent/knowledge/pricing.md'),
-    bundle_contains_counselor_prompt: bundle.includes('"knowledge-base/assessment/counselor-prompt/career-counselor.md":'),
-    bundle_contains_opening_segment: bundle.includes('开场与学生情况分析'),
+    bundle_contains_counselor_prompt: bundle.includes('"knowledge-base/assessment/consultation.md":'),
+    bundle_contains_style: bundle.includes('conversation-style.md'),
   },
   cases: {
     adapted_rows: manifest.adapted_rows,
@@ -94,7 +92,6 @@ const payload = {
 const output = `${JSON.stringify(payload, null, 2)}\n`
 fs.writeFileSync('/tmp/counseling-simulations.json', output)
 for (const delivery of deliveries) {
-  const gates = delivery.quality_review.gates.filter(entry => entry.result !== '通过').map(entry => entry.name)
-  console.log(delivery.input.major, delivery.execution_path, delivery.probe_decision, delivery.r_code, 'failed_gates', gates.join(',') || 'none', 'chars', delivery.recommended_reply.length)
+  console.log(delivery.input.major, delivery.execution_path, delivery.r_code, 'slides', delivery.slides.length, 'chars', delivery.recommended_reply.length)
 }
 console.log('wrote /tmp/counseling-simulations.json', output.length)

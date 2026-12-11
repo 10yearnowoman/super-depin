@@ -68,6 +68,6 @@ export async function handleDelivery(req, res, provider) {
     })
     return send(200,result)
   } catch (error) {
-    return send(error.status || 503, {error: error.code || 'assessment_service_unavailable'})
+    return send(error.status || 503, {error: error.errorType || error.code || 'assessment_service_unavailable'})
   }
 }

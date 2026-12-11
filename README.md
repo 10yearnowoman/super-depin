@@ -20,7 +20,7 @@
 
 # 求职老师工作台（Cloudflare Pages 适配版）
 
-这是一个 Vite + Cloudflare Pages Functions 工作台，提供学生聊天回复、产品咨询和职业规划逐字稿三种任务。简历匹配仍是本地 `tools/resume-matcher/`，不是 Pages 工作台入口。没有 API Key 时，职业规划逐字稿进入明确的 Demo，响应里的 `model_call_made` 为 false；销售回复仍由规则引擎生成，不能把 Demo 当成真实模型成功。
+这是一个 Vite + Cloudflare Pages Functions 工作台，提供学生聊天回复、产品咨询和职业规划逐字稿和测评交付四个入口。简历匹配仍是本地 `tools/resume-matcher/`，不是 Pages 工作台入口。没有 API Key 时，职业规划逐字稿进入明确的 Demo，响应里的 `model_call_made` 为 false；销售回复仍由规则引擎生成，不能把 Demo 当成真实模型成功。
 
 ## 启动
 
@@ -31,11 +31,13 @@
 
 如需本地真实模型：复制 `.env.example` 为 `.env.local`，只在服务端填写 `DEEPSEEK_API_KEY`、可选 `DEEPSEEK_BASE_URL` 与 `DEEPSEEK_MODEL`，然后重启 API。密钥不会进入前端构建产物或日志。Cloudflare Pages 上必须把 `DEEPSEEK_API_KEY` 配置为 Secret；可选配置 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL`，未配置模型时默认使用 `deepseek-v4-flash`。
 
-本地 P1「299职业规划交付」仍走原 FastAPI + SQLite Node 代理；内部 Key 只在本地服务端。Cloudflare Pages 构建另将同一份 `/assessment` 学生问卷作为静态资产，并由 Pages Function 在 `CRM_DB` D1 内保存新提交、计分和签发访问码。原本地 SQLite 历史数据不会上传，旧访问码仍由本地后端解析。Pages 版顾问解析使用得聘 Agent 会话，在服务端直接查询 D1；不会调用本地 FastAPI，也不改成企业微信登录。云端绑定、Secrets、原 Pages 项目与部署状态须按 [Cloudflare 测评接入说明](docs/CLOUDFLARE_ASSESSMENT.md)核对后再部署。`.github/workflows/pages-ci.yml` 不会在普通推送时发布 Production。
+本地「测评交付」使用 Node 和加密 SQLite，旧访问码可经代理访问 FastAPI；内部 Key 只在本地服务端。Cloudflare Pages 构建另将同一份 `/assessment` 学生问卷作为静态资产，并由 Pages Function 在 `CRM_DB` D1 内保存新提交、计分和签发访问码。原本地 SQLite 历史数据不会上传，旧访问码仍由本地后端解析。Pages 版顾问解析使用得聘 Agent 会话，在服务端直接查询 D1；不会调用本地 FastAPI，也不改成企业微信登录。云端绑定、Secrets、原 Pages 项目与部署状态须按 [Cloudflare 测评接入说明](docs/CLOUDFLARE_ASSESSMENT.md)核对后再部署。`.github/workflows/pages-ci.yml` 不会在普通推送时发布 Production。
 
 如本机默认端口 5173/8787 被占用，可在启动终端设置 `PORT=8788`、`LOCAL_AGENT_WEB_PORT=5174` 后运行 `pnpm dev`；Vite 会将 `/api` 转发到相同的 Node 端口。两项只影响本地监听端口。
 
-从工作台顶部点击「299职业规划交付」，输入学生测评访问码并解析；需要生成逐字稿时，在学生档案下点击「采用此测评生成职业规划」。学生资料、摘要分数和顾问备注会填入现有 `career_script` 模式，104题原始答案仅在档案折叠区查看，不进入生成请求。无 DeepSeek Key 时会明确进入 Mock 演示模式。
+老师在「测评交付」输入学生访问码，打开档案，点「生成咨询材料」。PDF 面向学生，PPTX 用于腾讯会议，TXT 是老师可照读的面谈稿。25 或 30 分钟含学生回答，测评讨论约五分钟。老师可直接改稿、复制和下载，点「归档此版本」留存历史记录。重新生成会更新演示页和口播，保留新版中手改的报告章节。旧版档案首次重新生成前可归档留底。
+
+学生交卷后只收到访问码。104 题原始答案可以在老师端展开查看，不发送给模型。职业咨询模式使用[面谈提示](knowledge-base/assessment/consultation.md)和[中文接话示例](knowledge-base/assessment/conversation-style.md)，不运行事实核验、内容评分或人工复核流程。
 
 如需使用“简历匹配方案”，另行双击 `tools/resume-matcher/start.bat`（或在该目录运行 `python app.py`），再从本工作台点击“简历匹配方案”；其页面会在 `http://127.0.0.1:5000` 打开。该模块要求上传简历并粘贴渠道老师人工匹配结果，社招候选人不会生成 Word。
 

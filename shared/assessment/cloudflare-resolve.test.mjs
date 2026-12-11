@@ -111,7 +111,7 @@ describe('protected Cloudflare assessment resolution', () => {
 })
 
 describe('teacher delivery archive', () => {
-  it('keeps two students separate, validates edits and restores only approved versions', async () => {
+  it('keeps two students separate, archives free edits and restores saved versions', async () => {
     db.raw.exec(fs.readFileSync(new URL('../../database/006_assessment_delivery.sql', import.meta.url), 'utf8'))
     const ip = { 'CF-Connecting-IP': '198.51.100.92' }
     let cookie = ''
@@ -145,33 +145,62 @@ describe('teacher delivery archive', () => {
     expect(JSON.stringify(db.raw.prepare('SELECT * FROM assessment_delivery').all())).not.toContain('甲同学')
     const update = (state, action, fields={}) => ({ action, id:state.id, revision:state.revision, draft:state.draft, ...fields })
     const generated = await success(update(a, 'generate'))
-    expect(generated.draft.issues).toEqual([])
-    expect(generated.draft.script).toContain('Journalists')
-    expect(generated.draft.script).not.toMatch(/Librarians|乙同学/)
-    expect(generated.draft.script.match(/分钟｜/g)).toHaveLength(9)
+    expect(generated.draft).not.toHaveProperty('issues')
+    expect(generated.draft).not.toHaveProperty('review')
+    expect(generated.draft.script).toContain('采访')
+    expect(generated.draft.script).not.toMatch(/分钟｜|Job Zone|乙同学/)
     expect((await post(update(a, 'save'))).status).toBe(409)
-    expect((await post(update(generated, 'approve'))).status).toBe(422)
-    const broken = { ...generated.draft, script:generated.draft.script.replaceAll('校园媒体','其他方向') }
-    expect((await post(update(generated, 'approve', {draft:broken, reviewed:true}))).status).toBe(422)
     const refined = await success(update(generated, 'shorter'))
-    expect(refined.draft.script.match(/分钟｜/g)).toHaveLength(9)
-    const approved = await success(update(refined, 'approve', {reviewed:true}))
+    expect(refined.draft.slides).toEqual(generated.draft.slides)
+    refined.draft.script = '租房预算 2000 元，先不谈购买。'
+    refined.draft.sections[5].body = '299 元的预算怎么安排？'
+    const approved = await success(update(refined, 'approve'))
+    expect(approved.draft.script).toBe(refined.draft.script)
     expect(approved.versions).toHaveLength(1)
     const edited = structuredClone(approved.draft)
     edited.profile.question = '软件开发和机械设计，我该怎么取舍'
     edited.sections.at(-1).body = '本周五带上课程作品和同学的反馈。'
     const saved = await success(update(approved, 'save', {draft:edited}))
     expect(saved.draft.approved).toBe(false)
-    expect(saved.draft.script).toBe('')
+    expect(saved.draft.script).toBe(refined.draft.script)
     expect(saved.record.profile.question).toContain('校园媒体')
     expect(saved.draft.sections.at(-1).body).toBe(edited.sections.at(-1).body)
     expect(saved.draft.sections[0].body).toContain('机械设计')
     const regenerated = await success(update(saved, 'generate'))
-    expect(regenerated.draft.script).toContain('Mechanical Engineers')
+    expect(regenerated.draft.script).toContain('机械设计')
+    expect(regenerated.draft.sections[5].body).toBe(refined.draft.sections[5].body)
+    expect(regenerated.draft.sections.at(-1).body).toBe(edited.sections.at(-1).body)
     expect(regenerated.draft.script).not.toContain('校园媒体')
     const history = {action:'version', id:a.id, revision:approved.revision}
     expect((await success(history)).draft.script).toBe(refined.draft.script)
     expect((await post({...history, id:b.id})).status).toBe(404)
     expect((await success({action:'open',id:b.id})).draft.script).toBe('')
+
+    const originalFetch = globalThis.fetch
+    const sent = []
+    env.DEEPSEEK_API_KEY = 'test-only-key'
+    try {
+      globalThis.fetch = async (_url, options) => {
+        sent.push(JSON.parse(options.body))
+        if (sent.length === 1) return new Response('', {status:503})
+        const reply = {
+          recommended_reply:'下个月的房租要花 2000 元，你想怎么安排？',
+          coach:'等学生回答',
+          materials:{report:{path:'从已有的课设入手。'}, slides:[{title:'你的预算',body:'留在这座城市的成本'}]},
+        }
+        return Response.json({choices:[{message:{content:JSON.stringify(reply)}}]})
+      }
+      const model = await success(update(b, 'generate'))
+      expect(model.revision).toBe(b.revision + 1)
+      expect(model.draft.sections[6].body).toBe('从已有的课设入手。')
+      expect(model.draft.slides).toEqual([{title:'你的预算',body:'留在这座城市的成本'}])
+      expect(model.draft.script).toContain('2000 元')
+      expect(model.draft.coach).toBe('等学生回答')
+      expect(sent).toHaveLength(2)
+      expect(sent[0].messages[1].content).not.toMatch(/乙同学|answers|probe_log|access_code/)
+    } finally {
+      globalThis.fetch = originalFetch
+      delete env.DEEPSEEK_API_KEY
+    }
   })
 })

@@ -1,7 +1,7 @@
 import type { PagesFunction } from '../types'
 import { requireAgentSession, rateLimit } from '../_lib/access'
 import { allowedOrigin, json, readJson, safeError } from '../_lib/http'
-import { generateAgent } from '../_lib/agent-engine'
+import { generateAgent, ProviderError } from '../_lib/agent-engine'
 import { knowledgeFor } from '../_lib/runtime'
 import { Cipher } from '../../shared/crm/crypto.mjs'
 import { AssessmentError, resolveAssessment } from '../../shared/assessment/store.mjs'
@@ -30,6 +30,7 @@ export const onRequest: PagesFunction = async context => {
     })
     return json(request, env, 200, result)
   } catch (error) {
+    if (error instanceof ProviderError) return fail(503, error.errorType)
     if (error instanceof AssessmentError) return fail(error.status, error.code)
     if (/no such table: assessment_delivery/.test(String(error))) return fail(503, 'delivery_schema_missing')
     return fail(503, safeError(error, 'assessment_service_unavailable'))

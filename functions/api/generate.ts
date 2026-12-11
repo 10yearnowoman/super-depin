@@ -1,4 +1,4 @@
-import { parseContext, salesResult, assertCareerDelivery, explainSales, explanationInstruction } from '../../shared/sales.mjs'
+import { parseContext, salesResult, explainSales, explanationInstruction } from '../../shared/sales.mjs'
 import type { PagesFunction } from '../types'
 import { requirePreview, rateLimit } from '../_lib/access'
 import { generateAgent, modelFor, ProviderError } from '../_lib/agent-engine'
@@ -90,7 +90,6 @@ export const onRequest: PagesFunction = async (context) => {
       generated = await generateAgent(body.mode, form, action, snapshot, context.env, knowledge.text)
       modelCallMade = generated.demoMode === false
       generated.result.execution_mode = generated.demoMode ? 'demo' : 'real_model'
-      assertCareerDelivery(generated.result.recommended_reply)
     } else {
       const catalog = await loadWorkbenchCatalog(context.env)
       const rules = annotateCatalog(salesResult(body.mode, form, catalog.jobs, action, snapshot as Parameters<typeof salesResult>[4], catalog.templates), catalog)

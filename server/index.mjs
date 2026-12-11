@@ -2,7 +2,7 @@ import { handleDelivery } from './delivery.mjs'
 import { validAgentSession } from './assessment-proxy.mjs'
 import {handleLocalCustomer} from './customer-http.mjs'
 import './local-env.mjs'
-import { salesResult, assertCareerDelivery, explainSales, explanationInstruction } from '../shared/sales.mjs'
+import { salesResult, explainSales, explanationInstruction } from '../shared/sales.mjs'
 import { loadPrivateJobs, loadPrivateJD } from '../scripts/private-job-store.mjs'
 import http from 'node:http'
 import crypto from 'node:crypto'
@@ -47,7 +47,7 @@ const server = http.createServer(async (req, res) => {
       })
     }
     if (madeModelCall) modelConnectionStatus = 'success'
-    if (parsed.mode === 'career_script') { assertCareerDelivery(result.recommended_reply); result.execution_mode = provider.demoMode ? 'demo' : 'real_model' }
+    if (parsed.mode === 'career_script') { result.execution_mode = provider.demoMode ? 'demo' : 'real_model' }
     // 只记录请求编号、模式、结果状态和耗时，不记录输入或完整模型输出。
     console.info(JSON.stringify({ request_id: requestId, mode: parsed.mode, ok: true, duration_ms: Date.now() - started, demo_mode: provider.demoMode }))
     return json(res, 200, { ...result, model_call_made:madeModelCall, demo_mode: parsed.mode === 'career_script' ? provider.demoMode : false, request_id: requestId })

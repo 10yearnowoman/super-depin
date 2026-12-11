@@ -1,136 +1,76 @@
-import { profileFromForm } from './probes.mjs'
+// Local conversation examples for workspaces without a model key.
+// Choose topics from the student's words. Scores only enter the short discussion.
+const examples = [
+  [/开发|小程序|编程|计算机|软件|代码/, '软件开发', '把一个小功能从头做到能用', '如果程序又报错了，你会想把原因找出来，还是觉得这事交给别人就好？', '找一个用起来别扭的小功能，改一次，让同学上手试试，记下他还会在哪儿卡住'],
+  [/采访|记者|校刊|媒体|新闻|编导|剪辑/, '采访编辑', '约人、追问，再从录音里选出值得写的几句话', '聊完还要回去听录音、删掉大半素材，你还愿意接着干吗？', '约同学聊十分钟，把录音整理成一篇三百字的人物小稿，请对方读完挑一处没说清的地方'],
+  [/机械|机构模型|制图/, '机械设计', '把想法画成零件图，再根据装配情况改尺寸', '装不上要回头改图的时候，你愿意自己找出是哪儿差了一点吗？', '选一件手边的小物件，画出两个零件怎么装在一起，请同学照图讲一遍装配顺序'],
+  [/运营|社群|公众号/, '内容运营', '选题、发布，再看读者在哪一步离开', '一篇文章没人点开，你最想先弄明白什么？', '挑一篇旧推文，给它写两个标题，分别问三位目标读者愿意点哪个、为什么'],
+  [/数据分析|统计|报表/, '数据分析', '整理数据，找出一个变化为什么发生', '如果两份表里的数对不上，你会从哪儿查起？', '挑一份公开数据，做一张能回答具体问题的图，找同学说说他从图上读出了什么'],
+  [/产品经理|产品设计|用户研究/, '产品工作', '听用户说哪里不方便，再决定先改哪一步', '如果只能改一个地方，你想听谁的意见？', '请两个人演示同一个操作，记下他们在哪一步停住，画一版改法再请他们试一次'],
+  [/视觉|平面|插画|海报/, '视觉设计', '把信息排清楚，再按读者的反馈修改', '别人看不懂你最喜欢的部分，你会怎么改？', '挑一张活动海报重排一次，让同学看五秒，说出活动时间和地点'],
+]
 
-export const CLOCKS = {
-  30: [
-    ['0', '3', '开场与学生情况分析'],
-    ['3', '5', '霍兰德'],
-    ['5', '7', '大五'],
-    ['7', '9', '职业锚'],
-    ['9', '11', '三量表交叉'],
-    ['11', '18', '候选方向及取舍'],
-    ['18', '25', '个性化发展规划'],
-    ['25', '29', '分阶段行动'],
-    ['29', '30', '咨询总结'],
-  ],
-  25: [
-    ['0', '3', '开场与学生情况分析'],
-    ['3', '4.5', '霍兰德'],
-    ['4.5', '6', '大五'],
-    ['6', '7.5', '职业锚'],
-    ['7.5', '9', '三量表交叉'],
-    ['9', '15', '候选方向及取舍'],
-    ['15', '21', '个性化发展规划'],
-    ['21', '24', '分阶段行动'],
-    ['24', '25', '咨询总结'],
-  ],
+function excerpt(text, n = 55) {
+  const value = String(text || '').trim().replace(/\s+/g, ' ')
+  return value.length > n ? value.slice(0, n) + '…' : value
 }
 
-const RIASEC = { R: '现实型', I: '研究型', A: '艺术型', S: '社会型', E: '企业型', C: '常规型' }
-const ACTIVITY = {
-  R: '动手操作、设备或现场实践',
-  I: '分析、查证和解决复杂问题',
-  A: '创作、设计和开放表达',
-  S: '协助、讲解和服务他人',
-  E: '推动、协调和影响他人',
-  C: '整理、核对和按规则执行',
-}
-const BIG5 = { E: '外向性', A: '宜人性', C: '尽责性', N: '情绪敏感性', O: '开放性' }
-const BIG5_NOTE = {
-  E: '更习惯对外互动的环境',
-  A: '更习惯配合与体谅的环境',
-  C: '更习惯计划清楚的环境',
-  N: '压力下的自我感受更明显，可以留意压力出现的场景',
-  O: '更习惯需要尝试新做法的环境',
-}
-const VALUES = { TF: '技术职能', GM: '综合管理', AU: '自主独立', SE: '安全稳定', EC: '创业创造', SV: '服务奉献', CH: '纯粹挑战', LS: '生活方式' }
-const ORDER = {
-  RIASEC: ['R', 'I', 'A', 'S', 'E', 'C'],
-  BIG5: ['E', 'A', 'C', 'N', 'O'],
-  VALUES: ['TF', 'GM', 'AU', 'SE', 'EC', 'SV', 'CH', 'LS'],
-}
-function heading(clock, index) {
-  const [start, end, name] = clock[index]
-  return `【${start}—${end} 分钟｜${name}】`
+export function conversation(profile) {
+  const { direction, experience, question, city, major } = profile
+  const topics = new Set()
+  for (const field of [question, direction, experience, major]) {
+    for (const item of examples) if (item[0].test(field || '')) topics.add(item)
+  }
+  const [first, second] = [...topics]
+  const opening = question ? `你提到“${excerpt(question)}”。最近发生了什么，让你开始考虑这件事？`
+    : direction ? `你在看${excerpt(direction)}，当初是哪件事让你对它有兴趣的？` : '今天聊完，你最希望自己能拿定哪个主意？'
+  const past = experience ? `你写到“${excerpt(experience)}”。这里面哪一步是你自己拿的主意？`
+    : '想想最近做完的一次作业。哪一部分是你主动接过来的？'
+  const options = [first,second].filter(Boolean).map(([,name,work]) => `${name}里常有件事要做，就是${work}。`)
+  const priority = [first, second].find(item => item && item[0].test(experience || ''))
+  const reason = priority ? `我会先从${priority[1]}试起。你提到的经历可以拿来讲，面试时就能具体说清楚你改了什么、为什么这么改。`
+    : first ? `我建议先花一个晚上试试${first[1]}。如果连着做两次都觉得烦，先别急着花一个学期准备。`
+    : '我会先挑一个能用现有作业试一试的方向。先做一回，你就知道自己还想不想花更多时间学。'
+  const task = (priority || first)?.[4] || `找一条${excerpt(direction || major || '感兴趣的',22)}相关的实习，把第一项工作用一份旧作业做一遍，请同学挑一处看不明白的地方`
+  const alternate = second && (second === priority ? first : second)
+  const review = alternate ? `如果你只喜欢最后出成果那一刻，下周再试一次${alternate[1]}里的日常工作，比较哪件事你还愿意做第二遍。` : '下周把第一版和改过的那版放一起看，挑出你愿意继续练的部分，找一份经常能做这件事的实习。'
+  const constraint = city ? `如果留在${excerpt(city,20)}，你每个月至少要拿到多少，才够付房租和日常开销？` : '假如有一份工作内容很喜欢，通勤却要一个半小时，你会怎么选？'
+  return { opening, past, options, first, second, reason, task, review, constraint }
 }
 
-function leaders(scores, order) {
-  const max = Math.max(...order.map(key => scores[key]))
-  const tied = order.filter(key => scores[key] === max)
-  return { keys: tied.slice(0, 2), hidden: Math.max(0, tied.length - 2), score: max }
+const activities = { R:'亲自动手把东西做出来', I:'找出一个问题为什么会发生', A:'用自己的方式把想法做出来', S:'帮别人弄懂一件事', E:'说服大家一起把事做成', C:'把一团乱的资料理清楚' }
+export function interestLine(scores) {
+  const ranking = Object.entries(scores?.RIASEC || {}).sort((a,b)=>b[1]-a[1])
+  const top = ranking[0]
+  if (!top || top[1] === ranking[1]?.[1]) return '有几类事情你给的分差不多。要是明天能自己挑一件事做，你会挑什么？'
+  return `从你选的答案看，你可能挺喜欢${activities[top[0]]}。最近有哪次你做着做着就忘了时间？`
 }
 
-function named(keys, labels, extra = {}) {
-  return keys.map(key => extra[key] ? `${labels[key]}（${extra[key]}）` : labels[key]).join('、')
+export function buildCareerScript(profile) {
+  const c = conversation(profile)
+  return [
+    c.opening,
+    profile.scores && interestLine(profile.scores),
+    profile.scores && '如果他觉得不像自己\n那咱们就说你实际做过的事。上一次你主动多花了点时间，是为了把哪儿做好？',
+    c.past,
+    '如果他说“都是大家一起做的”\n那我换个问法。假如那天你没去，组里哪件事可能就没人接了？',
+    '如果他能说出一个细节\n你当时是怎么想到这么做的？',
+    profile.duration === '30' && '你刚刚说的这件事，跟你原先想象的工作有什么不一样？',
+    ...[c.first,c.second].filter(Boolean).map((item,i)=> c.options[i]+'\n'+item[3]),
+    '如果他说做起来挺累\n刚学的时候卡住确实难受。假设现在已经做得很熟了，你还愿意每天花两三个小时做这个吗？',
+    c.constraint,
+    profile.duration === '30' && '假如有个机会，钱正好够，但跟你想学的东西关系不大，你愿意先去吗？',
+    c.reason,
+    '要是我漏掉了一个对你很重要的条件，你最想补充哪一点？',
+    `咱们把这周的事定小一点。你先${c.task}。这周哪天能腾出这个时间？`,
+    `下周咱们就看你做出来的东西。${c.review}`,
+    '临走前我想听听，你打算从哪一步开始？',
+  ].filter(Boolean).join('\n\n')
 }
 
-export function scriptHeadings(duration) {
-  const clock = CLOCKS[duration] || CLOCKS[30]
-  return clock.map((_, index) => heading(clock, index))
-}
-
-function tryOut(label, task) {
-  if (/软件|开发|编程/.test(label)) return '选一个校园里的小麻烦，做出能解决它的最小功能，找同学试用后修正一个问题'
-  if (/媒体|新闻|传播|编辑/.test(label)) return '围绕同一个校园问题采访两个人，写一篇短稿，根据读者反馈改一次标题和开头'
-  if (/机械/.test(label)) return '选一件常用物品，画出一个部件的结构草图，说明尺寸和材料会如何影响使用'
-  if (/设计|视觉/.test(label)) return '为一次校园活动做两版提案，记录使用者的选择和修改意见'
-  return task ? `以“${task}”为题，做一页工作样例，找一位了解这类工作的老师点评` : '先找到一位参与过的人，记录他上周做了什么，交付了什么'
-}
-
-// Short Chinese renderings of the first task in the cited O*NET 31.0 records.
-const taskLabels = {
-  '15-1252.00': '分析需求，规划新系统的部署或已有系统的修改',
-  '17-2141.00': '读懂工程图、示意图或计算机生成的技术报告',
-  '27-3023.00': '用电脑撰写评论、专栏或脚本',
-  '27-3041.00': '修改稿件，改善可读性',
-  '27-4032.00': '调整不同机位的切换点，让镜头衔接流畅',
-}
-export function comparisonText(options) {
-  return options.map(({ label, code, title, task }) => {
-    const evidence = code && task ? `美国 O*NET 的一个任务示例是${taskLabels[code] || task}（${title}，${code}）。` : '目前未检索到明确的任务记录，先确认您指的是哪类日常工作。'
-    return `谈到「${label}」，${evidence} 可以试试这个练习：${tryOut(label, task)}。`
-  }).join('\n')
-}
-
-export function buildCareerScript(form, probe) {
-  const profile = profileFromForm(form)
-  const scores = profile.scores
-  const context = [profile.school, profile.major, profile.grade].filter(Boolean).join(' · ')
-  const question = profile.question || profile.direction
-  const activity = scores ? leaders(scores.RIASEC, ORDER.RIASEC) : null
-  const style = scores ? leaders(scores.BIG5, ORDER.BIG5) : null
-  const values = scores ? leaders(scores.VALUES, ORDER.VALUES) : null
-  const task = probe.logs.find(log => log.name === '任务')?.records[0]
-  const occupation = probe.logs.find(log => log.name === '职业')?.records[0]
-  const source = task || occupation
-  const options = probe.comparison || []
-  const comparing = probe.decision === 'compare'
-  const evidence = source
-    ? `从 O*NET 的美国职业资料看，有个例子值得核对（${source.id}）：${source.title}。您对其中哪部分有兴趣？`
-    : '目前未检索到具体的职业记录。您能举一个想尝试的工作场景吗？'
-  const comparison = options.length === 2
-    ? comparisonText(options) + '\n如果两边都只有半天，您更愿意反复打磨哪一份成果？哪种困难会让您想继续学，哪种会让您想换方向？'
-    : comparing ? '目前缺少可以逐一比较的两个具体方向。您能分别举一个想做的任务吗？' : evidence
-  const failures = probe.logs.filter(log => log.status === 'error' || log.case_lookup?.status === 'error')
-  const unknown = failures.length ? '其中部分资料查询失败，我们先把这点留待核实。' : ''
-  const bodies = [
-    `${context ? '您目前的情况是' + context + '。' : ''}${profile.experience ? '您提到过「' + profile.experience + '」。' : ''}${question ? '今天我们先聊「' + question + '」。' : '今天最希望解决的一个问题是什么？'}如果谈完能帮您做一个决定，您希望它是什么？`,
-    activity ? `从工作内容偏好看，${named(activity.keys, RIASEC, ACTIVITY)}的分数为 ${activity.score}。${activity.hidden ? '还有其他同分项，先从经历里找线索。' : ''}兴趣和能力需要分开看。您最近一次主动花时间做类似事情是在什么时候？` : '您会主动花时间做哪些事？能说说最近一次的经历吗？',
-    style ? `在行为风格上，${named(style.keys, BIG5, BIG5_NOTE)}为 ${style.score}。回想最近一次团队合作，什么样的工作环境让您更顺手？` : '您更容易在什么样的团队和节奏下进入状态？',
-    values ? `谈到工作条件，您在${named(values.keys, VALUES)}上的分数为 ${values.score}。如果为了它需要放弃一个感兴趣的任务，您会怎么选？` : '选择工作时，哪些条件是您很难让步的？',
-    `我们把喜欢的活动、习惯的节奏和在意的条件放在一起。${activity && values ? '一边是' + named(activity.keys, RIASEC) + '相关的活动，另一边是' + named(values.keys, VALUES) + '。' : ''}如果两边有冲突，您愿意先试哪一种安排？`,
-    comparison + unknown,
-    `${profile.experience ? '先从您已有的经历里选一段，写下您独立完成的部分，以及能展示的结果。' : '我们先用一份小作品来了解您做具体任务的感受。'}${profile.city ? '再结合您提到的' + profile.city + '，核实能投入的时间和地点。' : '您可以接受的地点和时间范围还需要确认。'}试过之后，如果过程喜欢、成果也有反馈，我们再加大投入。如果只喜欢最后的结果，就换一个环节再试。`,
-    `这周，${options.length === 2 ? '给两个练习分配同样长的时间，各留下一份作品和一次反馈' : tryOut(profile.direction || profile.major, task?.title)}。下周我们一起复盘，看看哪一步让您主动想再做一次，哪些技能还需要练习。`,
-    `围绕${question ? '「' + question.slice(0, 80) + '」' : '今天的选择'}，请您说说准备先做什么，什么时候能完成？下次我们带着样例和反馈再决定。`,
-  ]
-  return scriptHeadings(profile.duration).map((title, i) => title + '\n' + bodies[i]).join('\n\n')
-}
-
-export function refineScript(text, action) {
-  if (action === 'shorter') return text.split('\n').map(line => {
-    if (line.startsWith('【') || /\d{2}-\d{4}\.\d{2}|未检索到|失败/.test(line)) return line
-    return line.replace(/^(我们|请您|谈到工作条件，|如果谈完能帮您做一个决定，)/, '').replace(/。您最近一次.*$/, '。')
-  }).join('\n')
-  const opening = action === 'warmer' ? '别着急，我们慢慢聊。' : '我们先明确本次咨询的重点。'
-  return text.replace(/^(【[^】]+】\s*)(?:别着急，我们慢慢聊。|我们先明确本次咨询的重点。)*/, '$1' + opening)
+export function refineScript(script, action) {
+  if (action === 'shorter') return script.split('\n\n').filter(p=>!p.startsWith('如果他') && !p.startsWith('假如有个机会')).join('\n\n')
+  if (action === 'warmer') return script.replace('我建议','要我说，咱们可以').replace('临走前我想听听','咱们再聊最后一句')
+  if (action === 'professional') return script.replaceAll('咱们','我们').replace('我会先从','考虑到你现在的经验，我建议先从')
+  return script
 }

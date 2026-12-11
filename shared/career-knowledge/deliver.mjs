@@ -1,57 +1,41 @@
-import { buildCareerScript, refineScript, scriptHeadings } from './script.mjs'
-import { evaluateDelivery } from './quality.mjs'
-import { profileFromForm, runProbes } from './probes.mjs'
+import { buildCareerScript, refineScript } from './script.mjs'
+import { profileFromForm } from './profile.mjs'
 
-export function deliverCareer(form = {}, action = "reanalyze", previous = "") {
+export function deliverCareer(form = {}, action = 'reanalyze', previous = '') {
   const profile = profileFromForm(form)
-  const probe = runProbes(profile)
-  const recommended = previous && ['warmer','professional','shorter'].includes(action)
-    ? refineScript(previous, action) : buildCareerScript(profile, probe)
-  const quality = evaluateDelivery(recommended, probe, profile)
-  const gateFailed = quality.gates.some(entry => entry.result !== '通过')
-  const gaps = probe.logs.flatMap(log => log.gaps)
+  const refine = previous && ['warmer','professional','shorter'].includes(action)
   return {
     task_mode: 'career_script',
     execution_path: 'no_api_key_deterministic',
-    internal_analysis: {
-      student_type: '职业规划咨询对象',
-      current_stage: `${profile.duration} 分钟九环节`,
-      core_need: profile.question || profile.concern || '明确核心问题、证据缺口和行动顺序',
-      missing_information: gaps.slice(0, 12),
-      risk_flags: ['本模式零销售，结尾不得连接任何公司产品'],
-      reply_goal: '按九环节完成判断，并留下可执行的下一步',
-      manual_review_required: true,
-      manual_review_reason: gateFailed
-        ? '合规门禁有未通过项，需人工复核后再交付。'
-        : '中文表达自然度需人工复核；程序不代为放行。',
-      product_fit: '',
-      quote_status: '',
-      service_scope: '',
-      key_limits: ['不把测评解释成能力或录用', '不补造探头没有返回的职业'],
-    },
-    recommended_reply: recommended,
-    facts_used: [
-      `决策问题：${probe.decision}`,
-      ...probe.logs.map(log => `${log.name}探头：${log.status}`),
-      '职业规划模式：零销售',
-    ].slice(0, 20),
-    uncertain_items: gaps.filter(gap => gap.includes('未知') || gap.includes('未检索到') || gap.includes('失败')).slice(0, 12),
-    probe_log: probe.logs,
-    probe_decision: probe.decision,
-    quality_review: quality,
+    internal_analysis: { current_stage: profile.duration + ' 分钟面谈', core_need: profile.question || profile.direction },
+    recommended_reply: refine ? refineScript(previous, action) : buildCareerScript(profile),
+    coach: profile.duration + ' 分钟含学生回答。' + (profile.scores ? '测评聊五分钟左右。' : '') +
+      '让学生先讲。遇到分支时，挑贴近他回答的那句接着问。',
+    facts_used: [], uncertain_items: [],
   }
 }
 
-export { profileFromForm, runProbes }
-
-const fields = ['basicSituation','resumeText','goal','concern','teacherNotes','duration','focus','school','major','grade','city','direction','experience','question','scores']
+const fields = ['basicSituation','resumeText','goal','concern','teacherNotes','duration','focus','school','major','grade','city','direction','experience','question','scores','includeMaterials']
 export function careerForm(form) {
   return Object.fromEntries(fields.filter(key => Object.hasOwn(form,key)).map(key => [key, form[key]]))
 }
+
 export function careerInstruction(form, action) {
-  const titles = scriptHeadings(form.duration).join(' ')
-  return '请用自然中文给顾问写可以直接对学生说的话。逐字使用以下九个标题，每段单独换行：' + titles +
-    '。第六段要逐一比较学生提到的方向，结合任务、取舍、试做与职业记录编码；未命中明确写未检索到。第八段给出这周能做的任务和下周复盘方法。' +
-    '仅依据当前资料和报告。若提供原稿，保留事实和全部环节。本次操作：' +
-    ({shorter:'逐段精简', warmer:'更亲和',professional:'更专业',regenerate:'重写'}[action] || '生成逐字稿')
+  const task = { shorter:'精简老师的话，保留关键问题和行动', warmer:'像熟悉的老师一样自然地说', professional:'更直接地讲清取舍及原因', regenerate:'换一个切入点重写' }[action] || '写一份老师可以直接念的面谈稿'
+  const materials = form.includeMaterials ? `
+同一轮另写两份给学生看的材料，放在 JSON 的 materials 字段内。focus 里是老师手改过的章节，其他材料和这些改动保持一致。
+JSON 结构示例 {"recommended_reply":"口播全文","coach":"老师备忘","materials":{"report":{"holland":"兴趣","big5":"做事方式","values":"取舍","reality":"经历","directions":"方向","path":"路径","actions":"计划"},"slides":[{"title":"标题","body":"正文"}]}}
+report 是 PDF 章节对象，holland、big5、values 各用几句解释跟学生经历的联系，分数会自动排版。reality 写已有经验和差距，directions 写具体岗位的工作内容与建议，path 写怎么从现在走到目标，actions 写本周做什么、何时回看。各字段都是连贯的中文段落。
+slides 是腾讯会议演示页数组，每项有 title 和 body 两个字符串。建议 8 到 10 页，标题点明这页要讨论的问题或判断，正文两三行，换行分隔。用一页聊测评，其余谈经历、选项、代价、下一步。用演示语言独立撰写，和报告、口播建议一致。三份材料都面向学生，私下的提醒放在 coach。` : ''
+  return `只返回 JSON 对象。recommended_reply 是老师的中文口播稿，另用 coach 字符串写给老师的简短备忘。用空行分隔对话，按需要使用“如果他说……”提示分支，省去计时标题。给足老师可以自然接下去的具体话，学生的不同回答应当能改变建议。面谈约 ${form.duration === '25' ? 25 : 30} 分钟，包含问答。${task}。${materials}`
+}
+
+// Only retry transport/response errors before writing the draft.
+export async function requestConsultation(request) {
+  try { return await request() }
+  catch (error) {
+    if (!['network_error','upstream_error','service_busy','invalid_response'].includes(error.errorType)
+      && !(error instanceof SyntaxError)) throw error
+    return request()
+  }
 }

@@ -34,29 +34,7 @@ function elapsed(started) {
   return Math.round((performance.now() - started) * 1000) / 1000
 }
 
-export function profileFromForm(form = {}) {
-  const situation = String(form.basicSituation || '')
-  const line = (label) => {
-    const match = situation.match(new RegExp(`(?:^|\\n)${label}(?:（[^）]*）)?：([^\\n]+)`))
-    return match ? match[1].trim() : ''
-  }
-  const direction = String(form.direction || line('意向方向') || '').trim()
-  const goal = String(form.goal || '').replace(/^学生自述的意向方向：/, '').trim()
-  return {
-    school: String(form.school || line('学校') || '').trim(),
-    major: String(form.major || line('专业') || '').trim(),
-    grade: String(form.grade || line('年级') || '').trim(),
-    city: String(form.city || line('城市') || '').trim(),
-    direction: typeof form.goal === 'string' ? goal : direction,
-    experience: String(form.experience || line('经历') || '').trim(),
-    question: String(form.concern ?? form.question ?? '').trim(),
-    goal: typeof form.goal === 'string' ? goal : direction,
-    concern: String(form.concern ?? form.question ?? '').trim(),
-    scores: form.scores && typeof form.scores === 'object' ? form.scores : null,
-    duration: form.duration === '25' ? '25' : '30',
-    durationRequested: String(form.duration || '30'),
-  }
-}
+export { profileFromForm } from './profile.mjs'
 
 export function selectProbes(profile) {
   const text = [profile.direction, profile.question, profile.goal, profile.concern].filter(Boolean).join('\n')

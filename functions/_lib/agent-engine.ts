@@ -1,6 +1,5 @@
 import type { Env } from '../types'
-import { careerForm, careerInstruction, deliverCareer, profileFromForm, runProbes } from '../../shared/career-knowledge/deliver.mjs'
-import { evaluateDelivery } from '../../shared/career-knowledge/quality.mjs'
+import { careerForm, careerInstruction, deliverCareer } from '../../shared/career-knowledge/deliver.mjs'
 import { normalizeResult, type AgentAction, type AgentMode } from './schema'
 
 type Form = Record<string, unknown>
@@ -121,12 +120,6 @@ function mockProduct(form: Form) {
   return { task_mode: 'product_consultation', internal_analysis: { student_type: '产品咨询者', current_stage: form.explicitPriceFollowup ? '再次明确询价' : '首次产品咨询', core_need: `确认${product}是否适配及其真实交付`, missing_information: form.background ? [] : ['学校、专业、年级/毕业时间、经历和目标'], risk_flags: manual ? ['具体价格或项目需要人工核验'] : [], reply_goal: '说明真实价格、边界和下一步', manual_review_required: manual, manual_review_reason: manual ? '当前价格或项目交付不能由 Agent 最终确认' : '', product_fit: form.background ? '可基于已提供背景做初步适配判断，最终以项目/企业审核为准' : '当前信息不足，暂不能确认适配度', quote_status: manual ? '不能直接最终报价，必须人工核验' : '可以说明公开价格，同时核对交付与限制', service_scope: scopes[product] ?? '待人工核验', key_limits: ['不保证录取、Offer、入职、证明、推荐信或背调'] }, recommended_reply: reply, facts_used: [`产品：${product}`, `公开价格：${prices[product] ?? '待确认'}`, `服务范围：${scopes[product] ?? '待人工核验'}`], uncertain_items: manual ? ['具体报价/项目交付范围'] : [] }
 }
 
-function withProbe(raw: Record<string, unknown>, mode: AgentMode) {
-  const result = normalizeResult(raw, mode)
-  if (mode !== 'career_script') return result
-  return { ...result, probe_log: raw.probe_log, quality_review: raw.quality_review, execution_path: raw.execution_path }
-}
-
 export async function generateAgent(mode: AgentMode, form: Form, action: AgentAction, snapshot: unknown, env: Env, knowledgeText: string): Promise<{ result: Record<string, unknown>; demoMode: boolean }> {
   if (mode === 'career_script') {
     form = careerForm(form)
@@ -138,17 +131,15 @@ export async function generateAgent(mode: AgentMode, form: Form, action: AgentAc
   const model = modelFor(env)
   const apiKey = apiKeyFor(env)
   if (!apiKey) {
-    const raw = mode === 'career_script' ? deliverCareer(form, action, String((snapshot as Form | undefined)?.recommended_reply || '')) : mode === 'product_consultation' ? mockProduct(form) : mockStudent(form)
-    return { result: withProbe(raw, mode), demoMode: true }
+    const raw: Form = mode === 'career_script' ? deliverCareer(form, action, String((snapshot as Form | undefined)?.recommended_reply || '')) : mode === 'product_consultation' ? mockProduct(form) : mockStudent(form)
+    return { result: mode === 'career_script' ? { ...normalizeResult(raw, mode), coach:raw.coach, execution_path:raw.execution_path } : normalizeResult(raw, mode), demoMode: true }
   }
   const baseUrl = baseUrlFor(env)
-  const careerBoundary = mode === 'career_script' ? '职业名称只能来自用户消息中的 probe_log。状态为 not_found、error 或 skipped 时不得补写该探头没有返回的职业。不得把检索顺序写成适合程度或总分。' : ''
-  const prompt = `你是本地求职老师工作台的结构化输出引擎。任务模式：${mode}。严格遵守以下公开知识，只输出一个 JSON 对象，不输出 Markdown 代码围栏。JSON 必须包含以下字段：{"task_mode":"${mode}","internal_analysis":{"student_type":"字符串","current_stage":"字符串","core_need":"字符串","missing_information":["字符串"],"risk_flags":["字符串"],"reply_goal":"字符串","manual_review_required":true,"manual_review_reason":"字符串","product_fit":"字符串","quote_status":"字符串","service_scope":"字符串","key_limits":["字符串"]},"recommended_reply":"字符串","facts_used":["字符串"],"uncertain_items":["字符串"]}。必须提供 internal_analysis 对象和 recommended_reply 字符串；数组没有内容时返回空数组。不得编造学生经历、企业内部信息、录取概率或保证；不得在职业规划逐字稿中销售。${careerBoundary}\n${knowledgeText}`
+  const prompt = mode === 'career_script' ? knowledgeText : `你是本地求职老师工作台的结构化输出引擎。任务模式：${mode}。严格遵守以下公开知识，只输出一个 JSON 对象，不输出 Markdown 代码围栏。JSON 必须包含以下字段：{"task_mode":"${mode}","internal_analysis":{"student_type":"字符串","current_stage":"字符串","core_need":"字符串","missing_information":["字符串"],"risk_flags":["字符串"],"reply_goal":"字符串","manual_review_required":true,"manual_review_reason":"字符串","product_fit":"字符串","quote_status":"字符串","service_scope":"字符串","key_limits":["字符串"]},"recommended_reply":"字符串","facts_used":["字符串"],"uncertain_items":["字符串"]}。必须提供 internal_analysis 对象和 recommended_reply 字符串；数组没有内容时返回空数组。不得编造学生经历、企业内部信息、录取概率或保证；\n${knowledgeText}`
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), mode === 'career_script' ? 90_000 : 20_000)
   try {
-    const probe = mode === 'career_script' ? runProbes(profileFromForm(form)) : null
-    const response = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model, temperature: 0.2, stream: false, thinking: { type: 'disabled' }, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ form, probe_log: probe?.logs, snapshot: action === 'reanalyze' ? undefined : snapshot }) }] }), signal: controller.signal })
+    const response = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model, temperature: mode === 'career_script' ? 0.65 : 0.2, stream: false, thinking: { type: 'disabled' }, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ form, snapshot: action === 'reanalyze' ? undefined : snapshot }) }] }), signal: controller.signal })
     if (!response.ok) throw upstreamError(response.status, await readProviderErrorCode(response))
     let data: { choices?: Array<{ message?: { content?: unknown } }> }
     try {
@@ -160,10 +151,10 @@ export async function generateAgent(mode: AgentMode, form: Form, action: AgentAc
     if (typeof content !== 'string' || !content.trim()) throw invalidResponse('missing_content')
     const parsed = parseModelJson(content)
     try {
-      const normalized = normalizeResult(parsed, mode)
-      if (!probe) return { result: normalized, demoMode: false }
-      const profile = profileFromForm(form)
-      return { result: { ...normalized, probe_log: probe.logs, quality_review: evaluateDelivery(String(normalized.recommended_reply), probe, profile), execution_path: 'deepseek' }, demoMode: false }
+      if (mode !== 'career_script') return { result: normalizeResult(parsed, mode), demoMode: false }
+      const reply = parsed as Form
+      const normalized = normalizeResult({ ...reply, internal_analysis: {} }, mode)
+      return { result: { ...normalized, coach: typeof reply.coach === 'string' ? reply.coach : undefined, materials: reply.materials, execution_path: 'deepseek' }, demoMode: false }
     } catch {
       throw invalidResponse('schema_mismatch')
     }
