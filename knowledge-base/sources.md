@@ -16,5 +16,8 @@
 | S12 | [CounselTraj](https://github.com/UEC-InabaLab/CounselTraj) | 使用对话行为、推进策略和「不适用不判不合格」。PsyDTCorpus 衍生发言不导入，只保留行为计数。SmileChat、CPsyCounD、KokoroChat 正文不导入 |
 | S13 | [DualEngine-CareerAgent](https://github.com/PENG-JY/DualEngine-CareerAgent)，MIT，Copyright (c) 2025 gu-dsan6725 | 只借鉴先决定检索再引用编号的控制方式。不移植加权、综合评分和百分比 |
 | S14 | [resume-agent-prompts](https://github.com/HireTechUpUp/resume-agent-prompts)，MIT，Copyright (c) 2025 UPCV | 本地化咨询表达。保留许可声明，不使用原品牌和人设名 |
+| S15 | 用户提供 `db_31_0_rdfxml.zip`，O*NET 31.0 RDF/XML | 已逐项流式解析 Occupation 与 Task，和 S04 文本索引的 1016 个职业代码、英文名称核对一致；18838 条 Task 记录。压缩包 SHA-256 与核对范围见 `shared/05-occupations/onet-rdf-31.0-audit.json`。未比较全文任务或量表评分，不当作新的中国就业数据 |
 
-O*NET 31.0 文本包已按官方地址下载并导入卡片；压缩包本身不入库。其他原始 PDF 仍留在资料库，不在本仓库。卡片不包含未提供的字段。
+这次提供的文件与来源编号对应：`职业兴趣测评解读（英.pdf` → S01；`职业兴趣测评解读（英2.pdf` → S02；`职业兴趣匹配算法文档.pdf` 与内容相同的 `职业兴趣测评解读（英3.pdf` → S03；`db_31_0_rdfxml.zip` → S15；`教育部本科专业目录.pdf` → S05；`05_IPIP官方原始资料汇编.md` → S06；`mit职业锚定原始论文.pdf` → S07；`职业锚定测评计分规则.pdf` → S08；`泛文科职业面谈手册.pdf` → 已有泛文科备课资料，属于编辑案例，不是量表效度来源。原件留在用户资料中，本仓库只存来源摘要和可再生成的核对结果。
+
+O*NET 31.0 文本包已按官方地址下载并导入卡片；RDF 包与文本包是同一版本的两种格式，不重复计数。压缩包本身不入库。卡片不包含未提供的字段。

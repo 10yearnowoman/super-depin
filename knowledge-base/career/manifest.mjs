@@ -1,6 +1,6 @@
 export const career = {
   name: 'career',
-  version: '1.1.0',
+  version: '1.2.0',
   sources: ['arts','arts-cards','arts-scenes','arts-questions'].map(key=>'knowledge-base/career/03-roles/'+key+'.mjs'),
   core: [
     'knowledge-base/assessment/consultation.md',
@@ -14,7 +14,7 @@ export const career = {
     teaching: ['knowledge-base/career/05-exams/teaching.md'],
     law: ['knowledge-base/career/05-exams/law.md'],
     path: ['knowledge-base/career/06-development/path.md'],
-    assessment: ['knowledge-base/career/08-assessment/interpretation.md'],
+    assessment: ['knowledge-base/career/08-assessment/interpretation.md', 'knowledge-base/career/08-assessment/source-methods.md'],
   },
   references: [],
   select(text, form) {
