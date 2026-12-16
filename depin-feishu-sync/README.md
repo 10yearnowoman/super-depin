@@ -1,29 +1,21 @@
-# 得聘飞书招聘表同步
+# 得聘飞书招聘表同步（只读验收阶段）
 
-此目录复用已完成全量同步与回读核验的 Node.js 同步程序，不重新实现业务逻辑。源表只读；目标表以源记录 ID 去重并增量更新。源表删除会标记“待确认删除”，不物理删除目标记录。源数据快照不完整或校验失败时，程序会在写入前停止并保留目标数据。
+当前两个云端入口都只读取飞书表。定时预检默认关闭。尚未验收长期刷新或生产同步。
 
-## GitHub Actions
+## 运行顺序
 
-工作流位于 `.github/workflows/feishu-sync.yml`，每小时运行，并支持手动触发。普通定时运行会恢复 OAuth 状态、运行同步、加密并保存更新后的状态。通过手动运行并将 `reauthorize` 设为 `true`，可以初始化或重新授权飞书用户身份。
+1. 在可信本地环境核验官方 lark-cli v1.0.99、应用配置、最小用户权限和刷新能力。源表只授予读权限。Windows 原生 DPAPI 状态不能靠复制目录迁移。使用 Linux 独立目录并先验证在干净环境恢复后可以读取。禁止在 Runner 发起设备授权。
+2. 仅在可信本地使用 auth-state.mjs 的 seal 命令打包专用 CLI 状态目录。检查目录不含无关文件。将密文的 Base64 值安全配置到 LARK_AUTH_STATE_BLOB，最长 49152 字符。密钥 LARK_AUTH_STATE_KEY 必须是匹配的 64 位十六进制值。凭据、密文、密钥和招聘数据不得提交或输出。配置 SOURCE_BASE_TOKEN 和 SOURCE_TABLE_ID。
+3. 在 main 手动运行 feishu-auth-probe.yml。首次或重新授权时，使用新生成的 BLOB 并显式选择 bootstrap。常规运行不要选择。第一个 Runner 读取至多 10 行，第二、三个必须精确命中本次尝试上一台保存的缓存。失败后重跑整个探头，不能只重跑后半段。push 成功仅代表配置格式检查。
+4. 配置 TARGET_BASE_TOKEN 和 TARGET_TABLE_ID。手动运行 main 上的 feishu-sync.yml，核对计划、删除量、关联、选项、容量及 blocked。目标主字段必须是明确标注的专用文本字段，不能与源字段同名。源记录ID、同步状态为保留文本字段。只支持父记录自关联。读取权限不证明写入权限。
+5. 如需每小时第 17 分钟执行只读计划，将仓库变量 FEISHU_PLAN_SCHEDULE_ENABLED 设为 true。默认关闭。当前版本没有云端写入入口。
 
-在仓库 **Settings → Secrets and variables → Actions** 配置以下 Secrets：
+两个工作流串行使用同一身份的 v2 加密缓存。旧 v1 缓存不自动导入。缓存可能被清理，初始 BLOB 可能因刷新轮换失效。缺失、损坏或撤销时停止，检查授权并按需重新授权。不能将三次短时读取作为实际续期证据。必须另行验证刷新后跨 Runner 恢复、保存失败告警和灾难恢复。
 
-- `SOURCE_BASE_TOKEN`：源 Base 标识
-- `SOURCE_TABLE_ID`：源数据表 ID
-- `TARGET_BASE_TOKEN`：得聘目标 Base 标识
-- `TARGET_TABLE_ID`：得聘目标数据表 ID
-- `LARK_AUTH_STATE_KEY`：32 字节随机值的 64 位十六进制字符串，用于加密 OAuth 状态
+## 本地验证
 
-Base 和数据表标识来自本机被忽略的 `.env`，不得提交到仓库。官方 lark-cli 使用其内置 OAuth 客户端；本流程不需要自定义 App Secret。不要把 Access Token、Refresh Token、App Secret 或招聘数据写入仓库或日志。
+Linux / Node.js 22，执行 `node --test depin-feishu-sync/sync.test.mjs`。使用模拟 CLI 和独立临时目录，无需真实账号。
 
-## OAuth 续期与持久化
+`node depin-feishu-sync/sync.mjs --dry-run` 需要真实读取权限。省略参数也只生成计划。只读模式不调用记录写入接口，但 CLI 可能更新本地 OAuth 状态。暂定保护阈值为新增删除标记超过 100 条或已映射记录的 5%。源表为空、字段缺失可能清空数据或时间精度丢失均阻断。删除仅标记待确认删除。
 
-官方 lark-cli 在访问令牌临近过期时自动刷新，并更新本机用户令牌存储。Linux 上该存储包含 AES-GCM 密文与主密钥文件。每次 Actions 运行会把整个 CLI 状态目录再用 `LARK_AUTH_STATE_KEY` 做 AES-256-GCM 外层加密，再存入 GitHub Actions Cache；下一次运行先恢复并解密。密钥只存在 Actions Secrets，缓存只包含密文。并发组串行运行，避免两个任务同时刷新并覆盖轮换后的 Refresh Token。同步失败时也会保存已更新的凭据。
-
-缓存按 GitHub 默认保留策略维护，计划每小时运行可持续刷新缓存。缓存缺失/被清理或 OAuth 被撤销后，手动运行工作流并勾选 `reauthorize`，完成飞书官方设备授权即可恢复。
-
-## 日志与安全
-
-每次执行写入 `logs/sync.jsonl`，包含时间、源/目标数量、增量数量和安全错误摘要，不含招聘记录内容；工作流把日志作为 7 天保留的 Actions artifact。同步会在源表和目标表分页读取、修订号、字段结构和容量预检通过后才开始写入；写后会回读核验。进程锁、记录 ID 去重、失败保护和删除待确认标记均由原程序保留。
-
-`.env`、日志、临时数据、OAuth 状态及密钥都不会提交。
+历史写入逻辑保留，仅本地显式 --apply 且进程启动前 FEISHU_SYNC_WRITE_ENABLED=true 才可能运行。当前未经生产验收，禁止在取得计划确认前启用。多批写入不具备事务回滚能力。

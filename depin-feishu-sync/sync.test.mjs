@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+// Exercise the real entry point with no user config, network or production credentials.
+const fake = `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const op = args[1];
+const source = args[args.indexOf('--base-token') + 1] === 'src';
+const scenario = process.env.SCENARIO;
+fs.appendFileSync(process.env.TRACE, op + '\\n');
+const rows = source ? [{record_id:'rec1', title:'private-fixture'}] : [];
+if (scenario === 'empty') rows.length = 0;
+if (!source && ['empty','removed','missing','same'].includes(scenario)) {
+  rows.push({record_id:'recT', key:'rec1', 源记录ID:'rec1', 同步状态:'正常', title:'private-fixture'});
+}
+if (source && scenario === 'removed') rows[0].record_id = 'rec2';
+if (source && scenario === 'missing') delete rows[0].title;
+if (source && scenario === 'date') rows[0].date = '2026-12-01 10:20:56';
+const id = source ? 'tbl1' : 'tbl2';
+const fields = [{name:'title',type:'text'}, {name:'date',type:'datetime'}];
+if (!source) {
+  fields.push(...['key','源记录ID','同步状态'].map(name => ({name,type:'text'})));
+  fields[scenario === 'collision' ? 0 : 2].primary = true;
+}
+if (op === '+record-list') {
+  fs.writeFileSync('records.ndjson', rows.map(r => JSON.stringify(r)).join('\\n'));
+  console.log(JSON.stringify({table_id:id,rev:1,has_more:false,records_count:rows.length}));
+} else if (op === '+table-list' || op === '+field-list') {
+  console.log(JSON.stringify({ok:true,data:{fields,tables:[{id,rev:1,records_count:rows.length}]}}));
+} else process.exit(99);
+`;
+
+function run(t, scenario, flags = [], extra = {}) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'feishu-test-'));
+  t.after(() => fs.rmSync(cwd, { recursive:true, force:true }));
+  const cli = path.join(cwd, 'mock');
+  const trace = path.join(cwd, 'trace');
+  fs.writeFileSync(cli, fake, { mode:0o700 });
+  fs.writeFileSync(trace, '');
+  fs.copyFileSync(new URL('./sync.mjs', import.meta.url), path.join(cwd, 'sync.mjs'));
+  const result = spawnSync(process.execPath, ['sync.mjs', ...flags], {
+    cwd, encoding:'utf8', timeout:30000,
+    env:{ PATH:process.env.PATH, SCENARIO:scenario, TRACE:trace, LARK_CLI:cli,
+      SOURCE_BASE_TOKEN:'src', TARGET_BASE_TOKEN:'dst', SOURCE_TABLE_ID:'tbl1', TARGET_TABLE_ID:'tbl2', ...extra },
+  });
+  assert.equal(result.error, undefined);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-fixture/);
+  assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /batch|create|update|delete/);
+  return result;
+}
+
+test('default mode only plans a creation', t => {
+  const r = run(t, 'new');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /"planned_create":1/);
+  assert.match(r.stdout, /writes=0/);
+});
+test('identical snapshot plans no changes', t => {
+  const r = run(t, 'same', ['--dry-run']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /"planned_create":0,"planned_update":0/);
+});
+for (const [scenario, expected] of Object.entries({
+  empty:/源表为空/, removed:/删除过多/, missing:/字段缺失/, date:/日期精度/, collision:/主字段/,
+})) {
+  test('block unsafe apply before mutation: ' + scenario, t => {
+    const r = run(t, scenario, ['--apply'], {FEISHU_SYNC_WRITE_ENABLED:'true'});
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, expected);
+    if (scenario === 'removed') assert.match(r.stdout, /"planned_deletion_markers":1/);
+    if (scenario === 'missing') assert.match(r.stdout, /"ambiguous_clears":1/);
+    if (scenario === 'date') assert.match(r.stdout, /"lossy_dates":1/);
+  });
+}
+test('reject identical table IDs', t => assert.match(run(t,'new',[],{TARGET_TABLE_ID:'tbl1'}).stderr,/ID 相同/));
+test('reject unapproved apply', t => assert.match(run(t,'new',['--apply']).stderr,/写入未授权/));
+test('reject apply even with switch in Actions', t => assert.match(run(t,'new',['--apply'],
+  {GITHUB_ACTIONS:'true',FEISHU_SYNC_WRITE_ENABLED:'true'}).stderr,/写入未授权/));

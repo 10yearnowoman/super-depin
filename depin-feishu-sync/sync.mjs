@@ -5,6 +5,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+const args = process.argv.slice(2);
+const apply = args.length === 1 && args[0] === '--apply';
+const writeAllowed = apply && process.env.FEISHU_SYNC_WRITE_ENABLED === 'true' && process.env.GITHUB_ACTIONS !== 'true';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = path.join(ROOT, 'logs', 'sync.jsonl');
 const LOCK_PATH = path.join(ROOT, '.sync.lock');
@@ -58,6 +61,9 @@ function safeError(err) {
 }
 
 function cli(args, options = {}) {
+  if (!writeAllowed && !['+table-list', '+field-list', '+record-list', '+field-search-options'].includes(args[0])) {
+    throw new Error('只读模式禁止写入');
+  }
   const cliPath = process.env.LARK_CLI || 'lark-cli';
   const isWindowsShim = process.platform === 'win32' && !/\.(exe|com)$/i.test(cliPath);
   const result = spawnSync(cliPath, ['base', ...args, '--as', 'user'], {
@@ -101,7 +107,8 @@ function requireOk(response, operation) {
 function tableInfo(baseToken, tableId) {
   const data = requireOk(cli(['+table-list', '--base-token', baseToken, '--format', 'json'], { operation: 'table-list' }), '读取数据表列表');
   const table = data.tables?.find(item => item.id === tableId);
-  if (!table) throw new Error(`无法在授权文件中找到配置的数据表 ${tableId}`);
+  if (!table) throw new Error(`无法在授权文件中找到配置的数据表`);
+  if (table.rev == null || table.records_count == null) throw new Error('表元数据缺失');
   return { id: table.id, name: table.name, count: Number(table.records_count), rev: Number(table.rev) };
 }
 
@@ -171,7 +178,7 @@ function readAllRows(baseToken, table, pageSize, label) {
       if (!manifest || manifest.table_id !== table.id || typeof manifest.has_more !== 'boolean') {
         throw new Error(`${label}第 ${pageNumber} 页缺少完整分页元数据`);
       }
-      if (!Number.isFinite(Number(manifest.rev))) throw new Error(`${label}第 ${pageNumber} 页缺少修订号`);
+      if (manifest.rev == null || !Number.isSafeInteger(Number(manifest.rev))) throw new Error(`${label}第 ${pageNumber} 页缺少修订号`);
       if (stableRev === undefined) stableRev = Number(manifest.rev);
       if (Number(manifest.rev) !== stableRev) throw new Error(`${label}读取期间修订号变化，已停止以避免漏行`);
       const pageRows = parseRowsFile(path.join(scratch, outFile));
@@ -220,7 +227,14 @@ function validateSchema(sourceFields, targetFields) {
     else if (field.type !== 'text') incompatible.push(`${helper}(需为文本)`);
   }
   const primary = targetFields.find(field => field.is_primary || field.primary);
-  const primaryName = primary?.name || '文本';
+  const primaryName = primary?.name;
+  if (!primaryName || primaryName === '同步状态' || targetByName.size !== targetFields.length ||
+      !sourceFields.length || [primaryName, '源记录ID', '同步状态'].some(name => sourceByName.has(name))) {
+    throw new Error('主字段或辅助字段冲突，或字段清单不完整');
+  }
+  if (sourceFields.some(f => (f.type === 'link') !== (f.name === '父记录'))) {
+    throw new Error('仅支持父记录自关联');
+  }
   if (!targetByName.has(primaryName)) missing.push(primaryName);
   else if (targetByName.get(primaryName).type !== 'text') incompatible.push(`${primaryName}(主字段需为文本)`);
   if (missing.length || incompatible.length) {
@@ -242,7 +256,7 @@ function canonicalDate(value) {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     const naive = trimmed.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?$/);
-    if (naive) return `${naive[1]} ${naive[2] || '00:00:00'}`.slice(0, 19);
+    if (naive) return naive[1] + " " + (naive[2] || "00:00").slice(0, 8).padEnd(8, ":00");
     const date = new Date(trimmed);
     if (!Number.isNaN(date.getTime())) return localDateString(date);
     return trimmed.replace('T', ' ').replace(/\+08:00$/, '').replace(/Z$/, '').slice(0, 19);
@@ -355,6 +369,7 @@ function buildTargetIndex(targetRows) {
   const targetRecordIds = new Set();
   for (const row of targetRows) {
     if (typeof row.record_id !== 'string' || !row.record_id) throw new Error('目标表存在缺少 record_id 的记录');
+    if (targetRecordIds.has(row.record_id)) throw new Error('目标记录重复');
     targetRecordIds.add(row.record_id);
     byRecordId.set(row.record_id, row);
     const sourceId = row['源记录ID'];
@@ -619,10 +634,14 @@ async function main() {
   };
   let scratch;
   try {
+    if (args.length > 1 || (args.length && !apply && args[0] !== '--dry-run') || (apply && !writeAllowed)) {
+      throw new Error('运行模式无效或写入未授权');
+    }
     const sourceBase = requiredEnv('SOURCE_BASE_TOKEN');
     const sourceTableId = requiredEnv('SOURCE_TABLE_ID');
     const targetBase = requiredEnv('TARGET_BASE_TOKEN');
     const targetTableId = requiredEnv('TARGET_TABLE_ID');
+    if (sourceTableId === targetTableId) throw new Error('源表与目标表 ID 相同');
     const maxRows = Number(process.env.TARGET_MAX_ROWS || '20000');
     const pageSize = Number(process.env.PAGE_SIZE || '2000');
     if (!Number.isInteger(maxRows) || maxRows < 1) throw new Error('TARGET_MAX_ROWS 配置无效');
@@ -630,6 +649,9 @@ async function main() {
 
     const sourceTableBefore = tableInfo(sourceBase, sourceTableId);
     let targetTableBefore = tableInfo(targetBase, targetTableId);
+    for (const table of [sourceTableBefore, targetTableBefore]) {
+      if (!Number.isSafeInteger(table.count) || table.count < 0 || !Number.isSafeInteger(table.rev)) throw new Error('表元数据无效');
+    }
     run.source_count = sourceTableBefore.count;
     run.source_rev = sourceTableBefore.rev;
     const sourceFields = fieldList(sourceBase, sourceTableId);
@@ -662,8 +684,32 @@ async function main() {
     run.planned_create = creates.length;
     run.planned_update = ordinaryUpdates.updates.length;
     run.parent_link_cells = sourceIndex.linkedCells;
-    console.log(`预检通过：源表 ${sourceIndex.byId.size} 条，已映射 ${targetIndex.bySourceId.size} 条，待新增 ${creates.length} 条，待更新 ${ordinaryUpdates.updates.length} 条，新增选择项 ${missingOptionCount} 项，待处理关联 ${sourceIndex.linkedCells} 条。`);
+    console.log(`候选计划：源表 ${sourceIndex.byId.size} 条，已映射 ${targetIndex.bySourceId.size} 条，待新增 ${creates.length} 条，待更新 ${ordinaryUpdates.updates.length} 条，新增选择项 ${missingOptionCount} 项，待处理关联 ${sourceIndex.linkedCells} 条。`);
 
+    const markers = makeDeletedMarkers(sourceIndex, targetIndex);
+    // Temporary IDs never leave the planning stage. New parents have no real target ID yet.
+    const preview = buildTargetIndex([...targetRead.rows, ...creates.map(({ sourceId }, i) => ({
+      record_id: 'preview-' + i, '源记录ID': sourceId,
+    }))]);
+    const linkCount = makeLinkUpdates(sourceIndex, sourceFields, preview).length;
+    let ambiguousClears = 0;
+    let lossyDates = 0;
+    for (const [id, row] of sourceIndex.byId) {
+      const target = targetIndex.bySourceId.get(id);
+      for (const field of sourceFields) {
+        const value = row[field.name];
+        if (!Object.hasOwn(row, field.name) && nonEmpty(target?.[field.name])) ambiguousClears++;
+        if (field.type === 'datetime' && nonEmpty(value) && !sameCell(value, writeDate(value), 'datetime')) lossyDates++;
+      }
+    }
+    const blocked = !sourceIndex.byId.size || markers.length > 100 ||
+      markers.length > targetIndex.bySourceId.size * 0.05 || ambiguousClears > 0 || lossyDates > 0;
+    Object.assign(run, {
+      mode: apply ? 'apply' : 'dry-run', planned_link_updates: linkCount,
+      planned_deletion_markers: markers.length, missing_select_options: missingOptionCount,
+      ambiguous_clears: ambiguousClears, lossy_dates: lossyDates, blocked,
+      projected_rows: targetRead.rows.length + creates.length, max_rows: maxRows,
+    });
     const sourceBeforeWrite = tableInfo(sourceBase, sourceTableId);
     if (sourceBeforeWrite.rev !== sourceTableBefore.rev || sourceBeforeWrite.count !== sourceTableBefore.count) {
       throw new Error('源表在预检后发生变化，已停止记录写入；下次运行会重新取完整快照');
@@ -673,6 +719,13 @@ async function main() {
       throw new Error('目标表在预检后发生变化，已停止写入以避免覆盖其他用户的修改');
     }
 
+    console.log(JSON.stringify(run));
+    if (blocked) throw new Error('预检拦截：源表为空、删除过多、字段缺失或日期精度不兼容');
+    if (!apply) {
+      appendLog({ ...run, status: 'planned', finished_at: new Date().toISOString() });
+      console.log('dry_run=success writes=0');
+      return;
+    }
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'depin-feishu-write-'));
     if (ordinaryUpdates.updates.length) {
       batchWrite('update', targetBase, targetTableId, ordinaryUpdates.updates, scratch, '更新源记录', updateOptionVerifier, done => { run.updated = done; });
@@ -707,8 +760,20 @@ async function main() {
       throw new Error('源表在同步期间发生变化，已跳过待删除标记；下次运行会重新取完整快照');
     }
     const deletionMarkers = makeDeletedMarkers(sourceIndex, verifiedTargetIndex);
+    if (deletionMarkers.length !== markers.length || deletionMarkers.some((item, i) => item.recordId !== markers[i].recordId)) {
+      throw new Error('待确认删除计划变化，已停止');
+    }
     if (deletionMarkers.length) batchWrite('update', targetBase, targetTableId, deletionMarkers, scratch, '标记待确认删除', undefined, done => { run.deletion_marked = done; });
 
+    if (deletionMarkers.length) {
+      const table = tableInfo(targetBase, targetTableId);
+      const read = readAllRows(targetBase, table, pageSize, '删除标记复核');
+      requireSourceSnapshot(targetBase, targetTableId, table, read.rows, read.rev, '删除标记复核');
+      const index = buildTargetIndex(read.rows);
+      for (const { recordId } of deletionMarkers) {
+        if (index.byRecordId.get(recordId)?.['同步状态'] !== '待确认删除') throw new Error('删除标记复核失败');
+      }
+    }
     run.status = 'success';
     run.finished_at = new Date().toISOString();
     run.source_count = sourceIndex.byId.size;
