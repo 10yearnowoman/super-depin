@@ -151,3 +151,38 @@ test('three clean directories inherit the preceding encrypted state, reject wron
   assert.equal(invoke(['open', 'state.enc', '5']).status, 1);
   assert.equal(fs.existsSync(file(5)), false);
 });
+
+test('Linux session bundles both roots without config logs and rejects unsafe or incomplete credentials', t => {
+  const {cwd, invoke} = authFixture(t);
+  const config = path.join(cwd, 'session/config');
+  const store = path.join(cwd, 'session/data/lark-cli');
+  fs.mkdirSync(config, {recursive:true});
+  fs.mkdirSync(store, {recursive:true});
+  const seal = () => invoke(['seal-session','session','pack.enc']);
+  fs.writeFileSync(path.join(config, 'config.json'), JSON.stringify({apps:[{
+    appId:'cli_fixture', brand:'feishu', users:[{userOpenId:'ou_test'}],
+    appSecret:{source:'keychain', id:'appsecret:cli_fixture'},
+  }]}));
+  fs.writeFileSync(path.join(config,'auth.log'), 'exclude');
+  fs.writeFileSync(path.join(store,'master.key'), Buffer.alloc(32));
+  fs.writeFileSync(path.join(store,'appsecret_cli_fixture.enc'), 'mock');
+  assert.equal(seal().status, 1);
+  fs.writeFileSync(path.join(store,'cli_fixture_ou_test.enc'), 'mock');
+  assert.equal(seal().status, 0);
+  assert.equal(invoke(['open-session','pack.enc','unpacked']).status, 0);
+  assert.equal(fs.existsSync(path.join(cwd,'unpacked/config/auth.log')),false);
+  fs.symlinkSync(path.join(config,'auth.log'),path.join(store,'external'));
+  assert.equal(seal().status,1);
+  fs.unlinkSync(path.join(store,'external'));
+  fs.unlinkSync(path.join(config,'config.json'));
+  assert.equal(seal().status,1);
+});
+
+test('both interactive helpers reject CI before download or upload', () => {
+  for (const file of ['bootstrap.sh','upload-bootstrap.sh']) {
+    const script = new URL('./' + file, import.meta.url).pathname;
+    assert.equal(spawnSync('bash',['-n',script]).status,0);
+    const result = spawnSync('bash',[script,'--prepare'],{env:{PATH:process.env.PATH,GITHUB_ACTIONS:'true'}});
+    assert.equal(result.status,1);
+  }
+});

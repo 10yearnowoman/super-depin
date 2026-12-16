@@ -33,7 +33,36 @@ function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'depin-lark-state-'));
 }
 
-function seal(sourceDir, outputPath) {
+// v1.0.99 Linux keeps config.json and its keychain in different roots.
+// Validate only the bindings and files. Never decode or print the CLI's tokens.
+function validateSession(root) {
+  try {
+    const regular = (name, directory = false) => {
+      const stat = fs.lstatSync(path.join(root, name));
+      if (directory ? !stat.isDirectory() : (!stat.isFile() || stat.nlink !== 1 || !stat.size)) throw new Error();
+      return stat;
+    };
+    for (const dir of ['.', 'config', 'data', 'data/lark-cli']) regular(dir, true);
+    regular('config/config.json');
+    const { apps } = JSON.parse(fs.readFileSync(path.join(root, 'config/config.json'), 'utf8'));
+    if (!Array.isArray(apps) || apps.length !== 1) throw new Error();
+    const { appId, appSecret, brand, users } = apps[0];
+    if (brand !== 'feishu' || !/^cli_[a-zA-Z0-9_-]+$/.test(appId) ||
+        appSecret?.source !== 'keychain' || appSecret.id !== 'appsecret:' + appId ||
+        !Array.isArray(users) || users.length !== 1 || !/^ou_[a-zA-Z0-9_-]+$/.test(users[0].userOpenId)) throw new Error();
+    if (regular('data/lark-cli/master.key').size !== 32) throw new Error();
+    regular('data/lark-cli/appsecret_' + appId + '.enc');
+    regular('data/lark-cli/' + appId + '_' + users[0].userOpenId + '.enc');
+    for (const name of fs.readdirSync(path.join(root, 'data/lark-cli'), {recursive:true})) {
+      const file = 'data/lark-cli/' + name;
+      regular(file, fs.lstatSync(path.join(root, file)).isDirectory());
+    }
+  } catch {
+    throw new Error('Missing or unsafe v1.0.99 Linux session. Refusing incomplete state.');
+  }
+}
+
+function seal(sourceDir, outputPath, session = false) {
   const key = requireKey();
   const source = path.resolve(sourceDir);
   const output = path.resolve(outputPath);
@@ -43,7 +72,9 @@ function seal(sourceDir, outputPath) {
   const temporary = makeTempDir();
   const archive = path.join(temporary, 'state.tar.gz');
   try {
-    run('tar', ['-czf', archive, '-C', source, '.'], 'Could not archive the lark-cli OAuth state');
+    if (session) validateSession(source);
+    const entries = session ? ['config/config.json', 'data/lark-cli'] : ['.'];
+    run('tar', ['-czf', archive, '-C', source, ...entries], 'Could not archive the lark-cli OAuth state');
     const plaintext = fs.readFileSync(archive);
     if (plaintext.length > MAX_ARCHIVE_BYTES) throw new Error('OAuth state archive exceeds the safe size limit');
     const iv = crypto.randomBytes(12);
@@ -105,7 +136,10 @@ function openVerificationPage(url) {
   delete env.LARK_AUTH_STATE_BLOB;
   let command;
   let args;
-  if (process.env.WSL_DISTRO_NAME || process.platform === 'win32') {
+  if (process.env.CODESPACES === 'true' && path.isAbsolute(process.env.BROWSER || '') && fs.existsSync(process.env.BROWSER)) {
+    command = process.env.BROWSER;
+    args = [parsed.href];
+  } else if (process.env.WSL_DISTRO_NAME || process.platform === 'win32') {
     command = 'powershell.exe';
     args = ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:DEPIN_FEISHU_VERIFICATION_URL'];
   } else if (process.platform === 'darwin') {
@@ -168,11 +202,16 @@ function login(cliPath) {
 
 try {
   const [mode, first, second] = process.argv.slice(2);
-  if (mode === 'seal' && first && second) seal(first, second);
+  if (mode === 'seal-session' && first && second) seal(first, second, true);
+  else if (mode === 'open-session' && first && second) {
+    open(first, second);
+    validateSession(second);
+    console.log('session_layout_verified=true');
+  } else if (mode === 'seal' && first && second) seal(first, second);
   else if (mode === 'open' && first && second) open(first, second);
   else if (mode === 'login' && first) login(first);
   else throw new Error('Usage: auth-state.mjs seal <data-dir> <file> | open <file> <data-dir> | login <lark-cli>');
 } catch (error) {
-  console.error(error.message || 'OAuth state operation failed');
+  console.error(error.code ? 'OAuth state filesystem operation failed' : (error.message || 'OAuth state operation failed'));
   process.exitCode = 1;
 }
