@@ -76,21 +76,11 @@ jobs:
           fi
 
   runner-smoke:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     name: Start clean Ubuntu runner and verify official lark-cli
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-
       - name: Install and verify pinned official lark-cli
         shell: bash
         run: |
@@ -104,7 +94,21 @@ jobs:
           binary="$(find "$RUNNER_TEMP/lark-cli-extract" -type f -name lark-cli -print -quit)"
           test -n "$binary"
           install -m 0755 "$binary" "$RUNNER_TEMP/lark-cli"
-          "$RUNNER_TEMP/lark-cli" --version
+          export LARKSUITE_CLI_DATA_DIR="$RUNNER_TEMP/isolated-cli-smoke"
+          mkdir -m 700 "$LARKSUITE_CLI_DATA_DIR"
+          cli="$RUNNER_TEMP/lark-cli"
+          "$cli" --version 2>&1 | tee "$RUNNER_TEMP/version.txt"
+          grep -Eq '(^|[^0-9.])1[.]0[.]99([^0-9.]|$)' "$RUNNER_TEMP/version.txt"
+          # Only inspect help. Do not log in or contact either Base.
+          "$cli" auth login --help > "$RUNNER_TEMP/login-help.txt"
+          for flag in --scope --no-wait --device-code --json; do
+            grep -Fq -- "$flag" "$RUNNER_TEMP/login-help.txt"
+          done
+          "$cli" base +record-list --help > "$RUNNER_TEMP/list-help.txt"
+          for flag in --base-token --table-id --limit --offset --output; do
+            grep -Fq -- "$flag" "$RUNNER_TEMP/list-help.txt"
+          done
+          echo "cli_help_contract=passed"
           echo "ubuntu_runner_started=true"
 
   auth-probe-1:
