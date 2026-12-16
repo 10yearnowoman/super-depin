@@ -123,7 +123,9 @@ function login(cliPath) {
   if (process.env.GITHUB_ACTIONS === 'true') {
     throw new Error('Device authorization is disabled on GitHub Actions; no authorization URL was printed');
   }
-  const initiated = spawnSync(cliPath, ['auth', 'login', '--no-wait', '--json'], {
+  // Explicit scopes avoid the CLI's all-domain default. v1.0.99 adds offline_access.
+  const readScopes = 'base:table:read base:field:read base:record:read';
+  const initiated = spawnSync(cliPath, ['auth', 'login', '--scope', readScopes, '--no-wait', '--json'], {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 30000,

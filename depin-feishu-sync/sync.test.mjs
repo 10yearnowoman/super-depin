@@ -81,3 +81,25 @@ test('reject identical table IDs', t => assert.match(run(t,'new',[],{TARGET_TABL
 test('reject unapproved apply', t => assert.match(run(t,'new',['--apply']).stderr,/写入未授权/));
 test('reject apply even with switch in Actions', t => assert.match(run(t,'new',['--apply'],
   {GITHUB_ACTIONS:'true',FEISHU_SYNC_WRITE_ENABLED:'true'}).stderr,/写入未授权/));
+
+test('login only requests Base reads and refuses Actions before invoking the CLI', t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'feishu-auth-test-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.copyFileSync(new URL('./auth-state.mjs', import.meta.url), path.join(cwd, 'auth-state.mjs'));
+  const cli = path.join(cwd, 'mock-cli');
+  const trace = path.join(cwd, 'arguments.json');
+  // Fail immediately after recording arguments. No OAuth response or browser invocation.
+  fs.writeFileSync(cli, `#!/usr/bin/env node
+require('node:fs').writeFileSync('arguments.json', JSON.stringify(process.argv.slice(2)));
+process.exit(1);
+`, { mode: 0o700 });
+  const attempt = actions => spawnSync(process.execPath, ['auth-state.mjs', 'login', cli], {
+    cwd, encoding: 'utf8', timeout: 10000, env: { PATH: process.env.PATH, GITHUB_ACTIONS: actions },
+  });
+  assert.match(attempt('true').stderr, /disabled on GitHub Actions/);
+  assert.equal(fs.existsSync(trace), false);
+  assert.match(attempt('false').stderr, /Could not initiate/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(trace, 'utf8')), [
+    'auth', 'login', '--scope', 'base:table:read base:field:read base:record:read', '--no-wait', '--json',
+  ]);
+});
