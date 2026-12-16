@@ -97,10 +97,12 @@ function openVerificationPage(url) {
   let parsed;
   try { parsed = new URL(url); } catch { throw new Error('Feishu OAuth verification URL was invalid'); }
   const allowedHosts = new Set(['accounts.feishu.cn', 'open.feishu.cn', 'accounts.larksuite.com', 'open.larksuite.com']);
-  if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
+  if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password || !allowedHosts.has(parsed.hostname)) {
     throw new Error('Feishu OAuth verification URL was not an approved official host');
   }
   const env = { ...process.env, DEPIN_FEISHU_VERIFICATION_URL: parsed.href };
+  delete env.LARK_AUTH_STATE_KEY;
+  delete env.LARK_AUTH_STATE_BLOB;
   let command;
   let args;
   if (process.env.WSL_DISTRO_NAME || process.platform === 'win32') {
@@ -125,8 +127,11 @@ function login(cliPath) {
   }
   // Explicit scopes avoid the CLI's all-domain default. v1.0.99 adds offline_access.
   const readScopes = 'base:table:read base:field:read base:record:read';
+  const env = { ...process.env };
+  delete env.LARK_AUTH_STATE_KEY;
+  delete env.LARK_AUTH_STATE_BLOB;
   const initiated = spawnSync(cliPath, ['auth', 'login', '--scope', readScopes, '--no-wait', '--json'], {
-    encoding: 'utf8',
+    env, encoding: 'utf8',
     windowsHide: true,
     timeout: 30000,
     maxBuffer: 1024 * 1024,
@@ -141,14 +146,24 @@ function login(cliPath) {
   if (!deviceCode || !verificationUrl) throw new Error('Feishu OAuth response did not include a device verification URL');
   openVerificationPage(verificationUrl);
   const completed = spawnSync(cliPath, ['auth', 'login', '--device-code', deviceCode, '--json'], {
-    stdio: 'ignore',
+    env, encoding: 'utf8', maxBuffer: 1024 * 1024,
     windowsHide: true,
     timeout: 12 * 60 * 1000,
   });
   if (completed.error || completed.status !== 0) {
     throw new Error('Feishu device authorization did not complete');
   }
-  console.log('Feishu user OAuth authorized locally');
+  // v1.0.99 can exit successfully even when only a short-lived token was issued.
+  let result;
+  try { result = JSON.parse(completed.stdout); } catch { throw new Error('Invalid authorization completion response'); }
+  if (result?.event !== 'authorization_complete' || result.refresh_token_issued !== true) {
+    throw new Error('Renewable authorization not confirmed. Check refresh settings and published app version.');
+  }
+  if (!Array.isArray(result.granted) || !readScopes.split(' ').every(scope => result.granted.includes(scope)) ||
+      !Array.isArray(result.missing) || result.missing.length) {
+    throw new Error('Required Base read scopes were not confirmed');
+  }
+  console.log('read_scopes_confirmed=true refresh_token_issued=true');
 }
 
 try {

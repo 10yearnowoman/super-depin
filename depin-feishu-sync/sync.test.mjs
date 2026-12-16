@@ -103,3 +103,51 @@ process.exit(1);
     'auth', 'login', '--scope', 'base:table:read base:field:read base:record:read', '--no-wait', '--json',
   ]);
 });
+
+function authFixture(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'feishu-auth-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.copyFileSync(new URL('./auth-state.mjs', import.meta.url), path.join(cwd, 'auth-state.mjs'));
+  const invoke = (args, env = {}) => spawnSync(process.execPath, ['auth-state.mjs', ...args], {
+    cwd, encoding: 'utf8', timeout: 10000,
+    env: { PATH: cwd + ':' + process.env.PATH, LARK_AUTH_STATE_KEY: 'a'.repeat(64), ...env },
+  });
+  return { cwd, invoke };
+}
+
+test('login requires CLI confirmation of renewal and all read permissions without printing payloads', t => {
+  const { cwd, invoke } = authFixture(t);
+  const cli = path.join(cwd, 'mock-cli');
+  fs.writeFileSync(path.join(cwd, 'xdg-open'), '#!/bin/sh\ntest -z "$LARK_AUTH_STATE_KEY"\n', {mode: 0o700});
+  fs.writeFileSync(cli, `#!/usr/bin/env node
+if (process.env.LARK_AUTH_STATE_KEY) process.exit(2);
+if (process.argv.includes('--no-wait')) {
+  console.log(JSON.stringify({device_code:'private-fixture', verification_url:'https://accounts.feishu.cn/private-fixture'}));
+} else console.log(process.env.RESULT);
+`, {mode: 0o700});
+  const good = { event: 'authorization_complete', user_name: 'private-fixture', missing: [],
+    granted: ['base:table:read', 'base:field:read', 'base:record:read'], refresh_token_issued: true };
+  for (const [change, status] of [[{},0], [{refresh_token_issued:false},1], [{refresh_token_issued:undefined},1],
+    [{granted:['base:record:read']},1], [{missing:['base:field:read']},1], [{event:'pending'},1]]) {
+    const result = invoke(['login', cli], { RESULT: JSON.stringify({...good, ...change}) });
+    assert.equal(result.status, status, result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-fixture/);
+  }
+});
+
+test('three clean directories inherit the preceding encrypted state, reject wrong key and tampering', t => {
+  const {cwd, invoke} = authFixture(t);
+  const file = i => path.join(cwd, String(i), 'fixture');
+  fs.mkdirSync(path.join(cwd, '0'));
+  for (let i = 0; i < 3; i++) {
+    fs.writeFileSync(file(i), String(i));
+    assert.equal(invoke(['seal', String(i), 'state.enc']).status, 0);
+    assert.equal(invoke(['open', 'state.enc', String(i+1)]).status, 0);
+    assert.equal(fs.readFileSync(file(i+1), 'utf8'), String(i));
+  }
+  assert.equal(invoke(['open', 'state.enc', '3']).status, 1);
+  assert.equal(invoke(['open', 'state.enc', '4'], {LARK_AUTH_STATE_KEY:'b'.repeat(64)}).status, 1);
+  fs.appendFileSync(path.join(cwd, 'state.enc'), 'tampered');
+  assert.equal(invoke(['open', 'state.enc', '5']).status, 1);
+  assert.equal(fs.existsSync(file(5)), false);
+});

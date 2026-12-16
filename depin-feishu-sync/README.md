@@ -19,3 +19,9 @@ Linux / Node.js 22，执行 `node --test depin-feishu-sync/sync.test.mjs`。使�
 `node depin-feishu-sync/sync.mjs --dry-run` 需要真实读取权限。省略参数也只生成计划。只读模式不调用记录写入接口，但 CLI 可能更新本地 OAuth 状态。暂定保护阈值为新增删除标记超过 100 条或已映射记录的 5%。源表为空、字段缺失可能清空数据或时间精度丢失均阻断。删除仅标记待确认删除。
 
 历史写入逻辑保留，仅本地显式 --apply 且进程启动前 FEISHU_SYNC_WRITE_ENABLED=true 才可能运行。当前未经生产验收，禁止在取得计划确认前启用。多批写入不具备事务回滚能力。
+
+## 授权验收边界
+
+PR 的 fixture-1 到 fixture-3 只使用公开测试密钥和模拟序号，缓存前缀为 feishu-test-，与生产隔离。通过仅证明加密文件可以跨 Runner 传递。真实探头仍需独立验证。每次真实保存后必须精确回读并核对密文摘要。失败时按授权状态不确定处理，暂停后续调度。缓存回读不等于持久备份。
+
+首次登录以 v1.0.99 的 JSON 结果为准。必须同时确认 authorization_complete、三项读取权限、无缺失权限和 refresh_token_issued=true。失败时禁止将该目录作为初始化状态。GitHub Actions 禁止登录。Codespaces 的浏览器交接、密钥配对和真实登录状态迁移尚未通过验收，暂不部署。

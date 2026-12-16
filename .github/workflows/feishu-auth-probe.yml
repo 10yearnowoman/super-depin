@@ -41,6 +41,114 @@ jobs:
           node-version: 22
       - run: node --test depin-feishu-sync/sync.test.mjs
 
+  fixture-1:
+    name: Synthetic encrypted handoff 1 (no Feishu credentials)
+    if: ${{ github.event_name == 'pull_request' }}
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify synthetic state and advance
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Public test key only. This namespace never contains user data.
+          export LARK_AUTH_STATE_KEY="$(printf 'fixture-%s' "$GITHUB_RUN_ID" | sha256sum | cut -d' ' -f1)"
+          dir="$RUNNER_TEMP/mock"
+          mkdir "$dir"
+          echo "$GITHUB_RUN_ID-1" > "$dir/sequence"
+          node depin-feishu-sync/auth-state.mjs seal "$dir" "$RUNNER_TEMP/fixture.enc"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/fixture.enc
+          key: feishu-test-${{ github.run_id }}-${{ github.run_attempt }}-1
+
+  fixture-2:
+    name: Synthetic encrypted handoff 2 (no Feishu credentials)
+    if: ${{ github.event_name == 'pull_request' }}
+    needs: fixture-1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: prior
+        with:
+          path: ${{ runner.temp }}/fixture.enc
+          key: feishu-test-${{ github.run_id }}-${{ github.run_attempt }}-1
+          fail-on-cache-miss: true
+      - name: Require exact previous entry
+        env:
+          HIT: ${{ steps.prior.outputs.cache-hit }}
+        run: test "$HIT" = true
+      - name: Verify synthetic state and advance
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Public test key only. This namespace never contains user data.
+          export LARK_AUTH_STATE_KEY="$(printf 'fixture-%s' "$GITHUB_RUN_ID" | sha256sum | cut -d' ' -f1)"
+          dir="$RUNNER_TEMP/mock"
+          mkdir "$dir"
+          node depin-feishu-sync/auth-state.mjs open "$RUNNER_TEMP/fixture.enc" "$dir"
+          test "$(cat "$dir/sequence")" = "$GITHUB_RUN_ID-1"
+          echo "$GITHUB_RUN_ID-2" > "$dir/sequence"
+          node depin-feishu-sync/auth-state.mjs seal "$dir" "$RUNNER_TEMP/fixture.enc"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/fixture.enc
+          key: feishu-test-${{ github.run_id }}-${{ github.run_attempt }}-2
+
+  fixture-3:
+    name: Synthetic encrypted handoff 3 (no Feishu credentials)
+    if: ${{ github.event_name == 'pull_request' }}
+    needs: fixture-2
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: prior
+        with:
+          path: ${{ runner.temp }}/fixture.enc
+          key: feishu-test-${{ github.run_id }}-${{ github.run_attempt }}-2
+          fail-on-cache-miss: true
+      - name: Require exact previous entry
+        env:
+          HIT: ${{ steps.prior.outputs.cache-hit }}
+        run: test "$HIT" = true
+      - name: Verify synthetic state and advance
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Public test key only. This namespace never contains user data.
+          export LARK_AUTH_STATE_KEY="$(printf 'fixture-%s' "$GITHUB_RUN_ID" | sha256sum | cut -d' ' -f1)"
+          dir="$RUNNER_TEMP/mock"
+          mkdir "$dir"
+          node depin-feishu-sync/auth-state.mjs open "$RUNNER_TEMP/fixture.enc" "$dir"
+          test "$(cat "$dir/sequence")" = "$GITHUB_RUN_ID-2"
+          echo "$GITHUB_RUN_ID-3" > "$dir/sequence"
+          node depin-feishu-sync/auth-state.mjs seal "$dir" "$RUNNER_TEMP/fixture.enc"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/fixture.enc
+          key: feishu-test-${{ github.run_id }}-${{ github.run_attempt }}-3
+
   secrets-check:
     name: Validate Actions Secrets only (no OAuth or Feishu requests)
     if: ${{ github.event_name == 'push' }}
