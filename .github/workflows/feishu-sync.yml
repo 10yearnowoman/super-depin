@@ -37,4 +37,4 @@ jobs:
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
           target-base-token: ${{ secrets.TARGET_BASE_TOKEN }}
           target-table-id: ${{ secrets.TARGET_TABLE_ID }}
-          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}

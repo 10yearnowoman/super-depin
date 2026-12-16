@@ -12,13 +12,13 @@ blob=$1
 repo=github.com/10yearnowoman/super-depin
 unset GH_DEBUG DEBUG
 export GH_PROMPT_DISABLED=1
-names=$(gh secret list --repo "$repo" --json name --jq '.[].name') || exit 1
-grep -qx LARK_AUTH_STATE_KEY <<<"$names" || { echo 'Missing repository key.'; exit 1; }
-if grep -qx LARK_AUTH_STATE_BLOB <<<"$names"; then
+names=$(gh api --hostname github.com --paginate repos/10yearnowoman/super-depin/actions/secrets --jq '.secrets[].name') || exit 1
+grep -qx LARK_AUTH_STATE_KEY_V2 <<<"$names" || { echo 'Missing repository key.'; exit 1; }
+if grep -qxE 'LARK_AUTH_STATE_BLOB(_V2)?' <<<"$names"; then
   echo 'BLOB already exists. Stop and review rotation separately.'
   exit 1
 fi
-read -rp "Type UPLOAD to set only LARK_AUTH_STATE_BLOB on $repo: " confirm
+read -rp "Type UPLOAD to set only LARK_AUTH_STATE_BLOB_V2 on $repo: " confirm
 [[ $confirm == UPLOAD ]] || exit 1
-gh secret set LARK_AUTH_STATE_BLOB --repo "$repo" < "$blob" >/dev/null 2>&1 || { echo 'Secret upload failed. Confirm repository access.'; exit 1; }
+gh secret set LARK_AUTH_STATE_BLOB_V2 --repo "$repo" < "$blob" >/dev/null 2>&1 || { echo 'Secret upload failed. Confirm repository access.'; exit 1; }
 echo 'Uploaded. Run check_pair only before any probe. Remove the private output after verification.'

@@ -3,16 +3,34 @@
 set +x
 set -euo pipefail
 umask 077
-unset LARK_AUTH_STATE_KEY LARK_AUTH_STATE_BLOB
+unset key secret app LARK_AUTH_STATE_KEY LARK_AUTH_STATE_BLOB LARK_AUTH_STATE_KEY_V2 LARK_AUTH_STATE_BLOB_V2 GH_DEBUG DEBUG
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 [[ -z ${GITHUB_ACTIONS:-} && -z ${CI:-} ]] || fail 'Interactive bootstrap is disabled in CI.'
-[[ $# == 1 && ( $1 == --check || $1 == --prepare ) ]] || fail 'Usage: bash bootstrap.sh --check | --prepare'
+[[ $# == 1 && ( $1 == --check || $1 == --prepare || $1 == --rotate || $1 == --check-rotation ) ]] || fail 'Usage: bash bootstrap.sh --check | --prepare | --check-rotation | --rotate'
 [[ $(uname -sm) == 'Linux x86_64' ]] || fail 'Requires a private Linux x86_64 session.'
 for tool in node curl sha256sum tar mktemp cmp; do
   command -v "$tool" >/dev/null || fail "Missing $tool"
 done
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' || fail 'Node 22+ required.'
 root=$(cd -- "$(dirname -- "$0")" && pwd)
+repo=github.com/10yearnowoman/super-depin
+export GH_PROMPT_DISABLED=1
+rotation_check() {
+  local names
+  command -v gh >/dev/null || fail 'GitHub CLI unavailable.'
+  names=$(gh api --hostname github.com --paginate repos/10yearnowoman/super-depin/actions/secrets --jq '.secrets[].name') ||
+    fail 'Cannot list repository secret names. Do not start OAuth.'
+  for required in SOURCE_BASE_TOKEN SOURCE_TABLE_ID; do
+    grep -qx "$required" <<<"$names" || fail "Missing $required."
+  done
+  if grep -qxE 'LARK_AUTH_STATE_(KEY_V2|BLOB_V2|BLOB)' <<<"$names"; then
+    fail 'Existing or partial pair found. Do not overwrite or repeat rotation.'
+  fi
+}
+if [[ $1 == --rotate || $1 == --check-rotation ]]; then
+  rotation_check
+  echo 'secret_names_checked=true write_permission_unverified=true'
+fi
 work=$(mktemp -d /tmp/depin-bootstrap.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -38,7 +56,7 @@ isolated "$cli" --version 2>&1 | grep -E '(^|[^0-9.])1[.]0[.]99([^0-9.]|$)' >/de
 isolated "$cli" config init --help > help.txt
 for flag in --app-id --app-secret-stdin --brand; do grep -Fq -- "$flag" help.txt; done
 echo 'official_cli_verified=true version=1.0.99'
-if [[ $1 == --check ]]; then
+if [[ $1 == --check || $1 == --check-rotation ]]; then
   if command -v xdg-open >/dev/null || [[ -n ${CODESPACES:-} && -x ${BROWSER:-} ]]; then
     echo 'browser_launcher_found=true (actual handoff untested)'
   else echo 'browser_launcher_found=false'; fi
@@ -48,8 +66,13 @@ fi
 command -v xdg-open >/dev/null || [[ ${CODESPACES:-} == true && -x ${BROWSER:-} ]] || fail 'No browser launcher.'
 read -rp 'Existing Feishu app only. Type PREPARE to start login: ' confirm
 [[ $confirm == PREPARE ]] || fail 'Cancelled.'
-read -rsp 'Existing 64-hex state encryption key (hidden): ' key; echo
-[[ $key =~ ^[a-fA-F0-9]{64}$ ]] || fail 'Key unavailable or invalid. No rotation attempted.'
+if [[ $1 == --rotate ]]; then
+  # No key in a file, command line, console output or the CLI's environment.
+  key=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')
+else
+  read -rsp 'Existing V2 encryption key (hidden): ' key; echo
+fi
+[[ $key =~ ^[a-fA-F0-9]{64}$ ]] || fail 'Invalid V2 key.'
 read -rsp 'Existing Feishu App ID (hidden): ' app; echo
 [[ $app =~ ^cli_[a-zA-Z0-9_-]+$ ]] || fail 'Invalid application ID.'
 read -rsp 'App Secret (hidden): ' secret; echo
@@ -67,7 +90,6 @@ state() {
 }
 state seal-session initial state.enc
 state open-session state.enc restored
-unset key
 cmp -s initial/config/config.json restored/config/config.json || fail 'Config round-trip failed.'
 session restored
 isolated "$cli" config show >/dev/null 2>&1 || fail 'Restored configuration not recognized.'
@@ -78,7 +100,21 @@ if (encoded.length > 49152) { console.error("Bootstrap exceeds Secret size limit
 fs.writeFileSync("bootstrap.blob",encoded,{flag:"wx",mode:0o600});
 console.log("local_roundtrip_verified=true encoded_bytes="+encoded.length);
 '
-# Save only encrypted output in a fresh private directory outside the checkout.
+if [[ $1 == --rotate ]]; then
+  read -rp "Type ROTATE to add KEY_V2 and BLOB_V2 on $repo without changing legacy Secrets: " confirm
+  [[ $confirm == ROTATE ]] || fail 'Cancelled. No Secrets changed.'
+  rotation_check
+fi
 out=$(mktemp -d /tmp/depin-export.XXXXXXXX)
 mv bootstrap.blob "$out/"
-printf 'Private encrypted output: %s/bootstrap.blob\nNo GitHub Secrets changed. Remote key match unverified.\n' "$out"
+printf 'Private encrypted output: %s/bootstrap.blob\n' "$out"
+if [[ $1 == --rotate ]]; then
+  printf '%s' "$key" | gh secret set LARK_AUTH_STATE_KEY_V2 --repo "$repo" >/dev/null 2>&1 ||
+    fail 'Key upload not confirmed. Preserve encrypted output and check names before any retry.'
+  unset key
+  echo 'V2 key staged. If interrupted, resume with upload-bootstrap.sh and this exact private output.'
+  bash "$root/upload-bootstrap.sh" "$out/bootstrap.blob"
+else
+  unset key
+  echo 'No GitHub Secrets changed. Remote key match unverified.'
+fi

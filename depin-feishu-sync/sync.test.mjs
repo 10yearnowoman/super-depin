@@ -186,3 +186,32 @@ test('both interactive helpers reject CI before download or upload', () => {
     assert.equal(result.status,1);
   }
 });
+
+test('rotation refuses existing pairs, partial uploads and unknown permissions before login', t => {
+  const {cwd} = authFixture(t);
+  const script = new URL('./bootstrap.sh', import.meta.url).pathname;
+  const mock = path.join(cwd, 'gh');
+  fs.writeFileSync(mock, `#!/bin/bash
+if [[ $1 != api ]]; then touch unexpected; exit 1; fi
+if [[ "$NAMES" == unavailable ]]; then exit 1; fi
+printf '%s\\n' SOURCE_BASE_TOKEN SOURCE_TABLE_ID LARK_AUTH_STATE_KEY "$NAMES"
+`, {mode:0o700});
+  fs.writeFileSync(path.join(cwd,'curl'), '#!/bin/bash\ntouch unexpected; exit 1\n', {mode:0o700});
+  for (const NAMES of ['LARK_AUTH_STATE_KEY_V2', 'LARK_AUTH_STATE_BLOB_V2',
+    'LARK_AUTH_STATE_BLOB','LARK_AUTH_STATE_KEY_V2\nLARK_AUTH_STATE_BLOB_V2','unavailable']) {
+    const r = spawnSync('bash', [script, '--rotate'], {cwd, encoding:'utf8',
+      env:{PATH:cwd+':'+process.env.PATH, NAMES}});
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Cannot list|partial pair/);
+    assert.equal(fs.existsSync(path.join(cwd, 'unexpected')), false);
+  }
+});
+
+test('probe and plan both bind the V2 key and never fall back to the legacy key', () => {
+  for (const workflow of ['feishu-auth-probe','feishu-sync']) {
+    const yml = fs.readFileSync(new URL('../.github/workflows/'+workflow+'.yml',import.meta.url),'utf8');
+    assert.match(yml,/secrets\.LARK_AUTH_STATE_KEY_V2\b/);
+    assert.doesNotMatch(yml,/secrets\.LARK_AUTH_STATE_(KEY|BLOB)\b/);
+    if (workflow === 'feishu-auth-probe') assert.match(yml,/secrets\.LARK_AUTH_STATE_BLOB_V2\b/);
+  }
+});

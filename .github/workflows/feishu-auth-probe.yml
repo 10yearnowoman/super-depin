@@ -171,7 +171,7 @@ jobs:
         env:
           SOURCE_BASE_TOKEN: ${{ secrets.SOURCE_BASE_TOKEN }}
           SOURCE_TABLE_ID: ${{ secrets.SOURCE_TABLE_ID }}
-          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
         run: |
           set +x
           set -euo pipefail
@@ -188,9 +188,9 @@ jobs:
             exit 1
           fi
           if [[ "$LARK_AUTH_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]]; then
-            echo "LARK_AUTH_STATE_KEY=present_format_valid"
+            echo "LARK_AUTH_STATE_KEY_V2=present_format_valid"
           else
-            echo "::error::LARK_AUTH_STATE_KEY=missing_or_invalid_format"
+            echo "::error::LARK_AUTH_STATE_KEY_V2=missing_or_invalid_format"
             exit 1
           fi
 
@@ -207,8 +207,8 @@ jobs:
           node-version: 22
       - name: Authenticate and validate session structure only
         env:
-          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY }}
-          LARK_AUTH_STATE_BLOB: ${{ secrets.LARK_AUTH_STATE_BLOB }}
+          LARK_AUTH_STATE_KEY: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
+          LARK_AUTH_STATE_BLOB: ${{ secrets.LARK_AUTH_STATE_BLOB_V2 }}
         shell: bash
         run: |
           set +x
@@ -290,9 +290,9 @@ jobs:
         with:
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
-          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
           bootstrap: ${{ inputs.bootstrap && 'true' || 'false' }}
-          auth-state-blob: ${{ inputs.bootstrap && secrets.LARK_AUTH_STATE_BLOB || '' }}
+          auth-state-blob: ${{ inputs.bootstrap && secrets.LARK_AUTH_STATE_BLOB_V2 || '' }}
           probe-index: "1"
 
   auth-probe-2:
@@ -317,7 +317,7 @@ jobs:
         with:
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
-          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
           probe-index: "2"
 
   auth-probe-3:
@@ -342,5 +342,5 @@ jobs:
         with:
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
-          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY }}
+          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
           probe-index: "3"

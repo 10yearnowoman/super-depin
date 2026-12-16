@@ -55,8 +55,8 @@ runs:
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: ${{ runner.temp }}/depin-lark-auth.enc
-        key: depin-lark-auth-v3-${{ github.run_id }}-${{ github.run_attempt }}-lookup
-        restore-keys: depin-lark-auth-v3-
+        key: depin-lark-auth-v4-${{ github.run_id }}-${{ github.run_attempt }}-lookup
+        restore-keys: depin-lark-auth-v4-
         fail-on-cache-miss: true
 
     - name: Require exact predecessor from this attempt
@@ -65,7 +65,7 @@ runs:
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: ${{ runner.temp }}/depin-lark-auth.enc
-        key: depin-lark-auth-v3-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index == '2' && '1' || '2' }}
+        key: depin-lark-auth-v4-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index == '2' && '1' || '2' }}
         fail-on-cache-miss: true
 
     - name: Validate required source read secrets
@@ -78,7 +78,7 @@ runs:
         set -euo pipefail
         [[ -n "$SOURCE_BASE_TOKEN" ]] || { echo "::error::Missing Actions Secret SOURCE_BASE_TOKEN"; exit 1; }
         [[ -n "$SOURCE_TABLE_ID" ]] || { echo "::error::Missing Actions Secret SOURCE_TABLE_ID"; exit 1; }
-        [[ "$LARK_AUTH_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::Missing or invalid Actions Secret LARK_AUTH_STATE_KEY"; exit 1; }
+        [[ "$LARK_AUTH_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::Missing or invalid Actions Secret LARK_AUTH_STATE_KEY_V2"; exit 1; }
 
     - name: Open the restored OAuth state
       id: auth
@@ -102,7 +102,7 @@ runs:
         if [[ "$IMPORT_STATE" == true ]]; then
           [[ "$INDEX" == 1 ]] || exit 1
           if [[ -z "$LARK_AUTH_STATE_BLOB" ]]; then
-            echo "::error::No encrypted lark-cli OAuth state is available. Add LARK_AUTH_STATE_BLOB after local authorization."
+            echo "::error::No encrypted lark-cli OAuth state is available. Add LARK_AUTH_STATE_BLOB_V2 after local authorization."
             exit 1
           fi
           if (( ${#LARK_AUTH_STATE_BLOB} > 49152 )); then
@@ -149,7 +149,7 @@ runs:
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: ${{ runner.temp }}/depin-lark-auth.enc
-        key: depin-lark-auth-v3-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
+        key: depin-lark-auth-v4-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
 
     # cache/save may only warn on an upload error. Remove the local copy
     # before an exact restore so stale files cannot satisfy this check.
@@ -169,7 +169,7 @@ runs:
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: ${{ runner.temp }}/depin-lark-auth.enc
-        key: depin-lark-auth-v3-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
+        key: depin-lark-auth-v4-${{ github.run_id }}-${{ github.run_attempt }}-probe-${{ inputs.probe-index }}
         fail-on-cache-miss: true
 
     - name: Verify persisted ciphertext
