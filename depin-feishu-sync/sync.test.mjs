@@ -38,9 +38,35 @@ if (!source) {
   if (scenario === 'helper-key') { delete fields[2].primary; fields[3].primary = true; }
   if (scenario === 'duplicate-name') fields.push({...fields[0]});
   if (scenario === 'wrong-type') fields[2].type = 'select';
+  if (scenario.startsWith('v1-')) {
+    delete fields[2].primary;
+    fields[2].name = '同步主键';
+    fields.forEach((field, i) => { field.id = 'fld' + i; });
+    if (scenario === 'v1-duplicate-id') fields[1].id = fields[0].id;
+    if (scenario === 'v1-false') fields[2].primary = false;
+  }
 }
 const total = fields.length + (!source && scenario === 'truncated' ? 1 : 0);
-if (op === '+record-list') {
+if (args[0] === 'api') {
+  if (op !== 'GET' || args[2] !== '/open-apis/bitable/v1/apps/dst/tables/tbl2/fields' ||
+      args[args.indexOf('--as')+1] !== 'user') process.exit(99);
+  const {page_token} = JSON.parse(args[args.indexOf('--params')+1]);
+  let items = fields.map((f,i) => ({field_id:f.id, field_name:f.name, type:1, is_primary:i===2}));
+  if (scenario === 'v1-id') items[1].field_id = 'fldOther';
+  if (scenario === 'v1-name') items[0].field_name = 'private-fixture';
+  if (scenario === 'v1-type') items[2].type = 2;
+  if (scenario === 'v1-multiple') items[0].is_primary = true;
+  if (scenario === 'v1-missing') items[2].is_primary = false;
+  if (scenario === 'v1-repeat') items[1] = items[0];
+  if (scenario === 'v1-incomplete') items.pop();
+  if (scenario === 'v1-bad-flag') items[2].is_primary = 'true';
+  if (scenario === 'v1-denied') { console.error('private-fixture'); process.exit(1); }
+  items.reverse();
+  const more = (scenario === 'v1-pages' || scenario === 'v1-cursor') && !page_token;
+  if (more) items = items.slice(0,2);
+  if (page_token === 'next') items = items.slice(2);
+  console.log(JSON.stringify({ok:true,data:{items,total,has_more:more,page_token:scenario === 'v1-cursor'?'':'next'}}));
+} else if (op === '+record-list') {
   fs.writeFileSync('records.ndjson', rows.map(r => JSON.stringify(r)).join('\\n'));
   console.log(JSON.stringify({table_id:id,rev:1,has_more:false,records_count:rows.length}));
 } else if (op === '+table-list' || op === '+field-list') {
@@ -64,13 +90,27 @@ function run(t, scenario, flags = [], extra = {}) {
   assert.equal(result.error, undefined);
   assert.doesNotMatch(result.stdout + result.stderr, /private-fixture/);
   assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /batch|create|update|delete/);
-  if (result.stderr.includes('schema_')) {
+  if (scenario === 'v1-false') assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /GET/);
+  if (result.stderr.includes('schema_') || scenario === 'v1-denied') {
     assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /record-list|field-search-options/);
     assert.doesNotMatch(fs.readFileSync(path.join(cwd, 'logs/sync.jsonl'), 'utf8'), /private-fixture/);
   }
   return result;
 }
 
+for (const scenario of ['v1-one','v1-pages']) {
+  test('verify unmarked target by matching all field IDs and names: ' + scenario, t => {
+    const r = run(t, scenario, ['--dry-run']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /"matched_fields":5,"primary_verified":true/);
+    assert.match(r.stdout, /dry_run=success writes=0/);
+  });
+}
+test('v1 permission failure stays redacted and stops before record access', t => {
+  const r = run(t, 'v1-denied', ['--dry-run']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /目标表主字段核验/);
+});
 test('explicit is_primary also supports a read-only plan', t => {
   const r = run(t, 'is-primary', ['--dry-run']);
   assert.equal(r.status, 0, r.stderr);
@@ -83,6 +123,10 @@ for (const [scenario, code] of Object.entries({
   'two-markers':'primary_multiple', 'non-boolean':'primary_invalid', conflict:'primary_invalid',
   'helper-key':'primary_reserved', 'wrong-type':'primary_type', collision:'primary_collision',
   redaction:'mismatch',
+  'v1-false':'primary_missing', 'v1-id':'index_mismatch', 'v1-name':'index_mismatch',
+  'v1-type':'primary_type', 'v1-multiple':'primary_multiple', 'v1-missing':'primary_missing',
+  'v1-repeat':'index_mismatch', 'v1-incomplete':'index_incomplete', 'v1-bad-flag':'index_mismatch',
+  'v1-cursor':'index_pagination', 'v1-duplicate-id':'field_id_invalid',
 })) {
   test('stop before row access: ' + scenario, t => {
     const r = run(t, scenario, ['--dry-run']);
