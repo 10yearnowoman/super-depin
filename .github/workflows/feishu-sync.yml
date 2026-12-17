@@ -4,9 +4,6 @@ name: Feishu hiring sync (read-only plan)
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/feishu-sync.yml']
 
 permissions:
   contents: read
@@ -17,7 +14,7 @@ concurrency:
 
 jobs:
   plan:
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true') || (github.event_name == 'push' && github.event.before == '4379e71a7e2153847b196a47c6f3545b1cb3b5af')) }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -32,33 +29,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Prepare metadata-only diagnostic in a separate copy of the read-only action
-        shell: bash
-        run: |
-          set -eu
-          mkdir .feishu-metadata-check
-          sed 's@^      run: node depin-feishu-sync/sync.mjs --dry-run$@      run: node .feishu-metadata-check/check.cjs@' .github/actions/feishu-auth-probe/action.yml > .feishu-metadata-check/action.yml
-          grep -q '^      run: node .feishu-metadata-check/check.cjs$' .feishu-metadata-check/action.yml
-          cat > .feishu-metadata-check/check.cjs <<'JS'
-          const { spawnSync } = require('node:child_process');
-          const { TARGET_BASE_TOKEN:b, TARGET_TABLE_ID:t, LARK_CLI:cli } = process.env;
-          if(!/^[a-zA-Z0-9_-]+$/.test(b)||!/^tbl[a-zA-Z0-9_-]+$/.test(t))process.exit(1);
-          function read(args, type){
-           const p = spawnSync(cli, [...args, '--as','user','--format','json'], {encoding:'utf8', maxBuffer: 4194304});
-           let d={}; try{d=JSON.parse(p.stdout)}catch{}
-           console.log('metadata_check='+JSON.stringify({type, status:p.status, success:d.ok===true, code:Number(d.code??d.error?.code)||0}));
-           return p.status===0? d.data||{}:{};
-          }
-          const fields=read(['base','+field-list','--base-token',b,'--table-id',t],'v3fields').fields||[];
-          const table=read(['base','+table-list','--base-token',b],'v3tables').tables?.find(x=>x.id===t)||{};
-          const old=read(['api','GET','/open-apis/bitable/v1/apps/'+b+'/tables/'+t+'/fields','--params','{"page_size":100}'],'v1fields');
-          const items=old.items||[];
-          const key=fields.find(f=>f.name==='同步主键');
-          const bools=(obj,keys)=>Object.fromEntries(keys.map(k=>[k,Object.hasOwn(obj,k)]));
-          console.log('metadata_check='+JSON.stringify({table:bools(table,['primary_field_id','primary_field','index_field_id','primaryFieldId','display_field_id','primary_key','primary_id']),key:bools(key||{},['id','field_id','is_index','is_primary_field','is_key','isPrimary','primary_key','is_primary_key','is_index_field','is_title','is_main','is_first','is_display','is_display_field','is_table_primary','is_system','is_auto','is_visible','index']),any_table_id_matches:!!key&&Object.values(table).some(v=>v&&[key.id,key.field_id].includes(v)),items:items.length,more:old.has_more===true,primary:items.filter(x=>x.is_primary===true).length,primary_text:items.some(x=>x.is_primary&&x.type===1),key_matches:items.some(x=>x.is_primary&&x.field_name==='同步主键'),matching_ids:items.filter(x=>x.field_id&&fields.some(f=>f.name===x.field_name&&[f.id,f.field_id].includes(x.field_id))).length,select_count:fields.filter(x=>x.type==='select').length,field_types_ok:fields.every(x=>['text','datetime','link','select'].includes(x.type))}));
-          JS
-      - name: Inspect anonymized field metadata only
-        uses: ./.feishu-metadata-check
+      - name: Restore OAuth and calculate changes without writing
+        uses: ./.github/actions/feishu-auth-probe
         with:
           probe-index: plan
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
