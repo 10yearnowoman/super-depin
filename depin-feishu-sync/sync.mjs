@@ -64,9 +64,13 @@ function cli(args, options = {}) {
   if (!writeAllowed && !['+table-list', '+field-list', '+record-list', '+field-search-options'].includes(args[0])) {
     throw new Error('只读模式禁止写入');
   }
+  return runCli(['base', ...args], options);
+}
+
+function runCli(args, options) {
   const cliPath = process.env.LARK_CLI || 'lark-cli';
   const isWindowsShim = process.platform === 'win32' && !/\.(exe|com)$/i.test(cliPath);
-  const result = spawnSync(cliPath, ['base', ...args, '--as', 'user'], {
+  const result = spawnSync(cliPath, [...args, '--as', 'user'], {
     cwd: options.cwd || ROOT,
     encoding: 'utf8',
     windowsHide: true,
@@ -129,6 +133,63 @@ function fieldList(baseToken, tableId, side) {
   return fields;
 }
 
+// Base v3 may omit both primary flags. Resolve the index using the official
+// bitable v1 read endpoint and require a bijection with the v3 snapshot.
+function resolvePrimary(baseToken, tableId, fields) {
+  if (fields.some(f => Object.hasOwn(f, 'primary') || Object.hasOwn(f, 'is_primary'))) return fields;
+  const byId = new Map();
+  for (const field of fields) {
+    const id = field.id ?? field.field_id;
+    if (typeof id !== 'string' || !id) return fields; // validateSchema will reject unmarked fields
+    if (byId.has(id) || (field.field_id != null && field.field_id !== id)) {
+      throw new Error('schema_field_id_invalid 目标字段标识冲突');
+    }
+    byId.set(id, field);
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(baseToken) || !/^tbl[A-Za-z0-9_-]+$/.test(tableId)) {
+    throw new Error('schema_target_invalid 目标表标识格式无效');
+  }
+  const endpoint = `/open-apis/bitable/v1/apps/${baseToken}/tables/${tableId}/fields`;
+  const seen = new Set();
+  const tokens = new Set();
+  let primary;
+  let pageToken;
+  do {
+    const params = JSON.stringify({ page_size: 100, page_token: pageToken });
+    const result = runCli(['api', 'GET', endpoint, '--params', params, '--format', 'json'],
+      { operation: '目标表主字段核验' });
+    const page = result?.data;
+    if (result?.ok !== true || !Array.isArray(page?.items) || !page.items.length ||
+        typeof page.has_more !== 'boolean' || (page.total != null && page.total !== fields.length)) {
+      throw new Error('schema_index_incomplete 主字段核验清单不完整');
+    }
+    for (const item of page.items) {
+      const field = byId.get(item?.field_id);
+      if (!field || seen.has(item.field_id) || field.name !== item.field_name ||
+          (Object.hasOwn(item, 'is_primary') && typeof item.is_primary !== 'boolean')) {
+        throw new Error('schema_index_mismatch 两份字段清单不一致');
+      }
+      seen.add(item.field_id);
+      if (item.is_primary === true) {
+        if (primary) throw new Error('schema_primary_multiple 多个字段被标为主字段');
+        if (item.type !== 1 || field.type !== 'text') throw new Error('schema_primary_type 主字段需为文本');
+        primary = field;
+      }
+    }
+    if (!page.has_more) break;
+    pageToken = page.page_token;
+    if (typeof pageToken !== 'string' || !/^[A-Za-z0-9_+/=-]+$/.test(pageToken) ||
+        tokens.has(pageToken) || seen.size >= fields.length) {
+      throw new Error('schema_index_pagination 主字段核验分页异常');
+    }
+    tokens.add(pageToken);
+  } while (true);
+  if (seen.size !== fields.length) throw new Error('schema_index_incomplete 字段核验数量不一致');
+  if (!primary) throw new Error('schema_primary_missing 未识别到明确的主字段标记');
+  console.log(JSON.stringify({ schema_check: 'bitable_v1', matched_fields: seen.size, primary_verified: true }));
+  return fields.map(f => f === primary ? { ...f, is_primary: true } : f);
+}
+
 function fieldOptionNames(baseToken, tableId, fieldId) {
   const names = [];
   let offset = 0;
@@ -139,26 +200,26 @@ function fieldOptionNames(baseToken, tableId, fieldId) {
       '--field-id', fieldId, '--limit', '200', '--offset', String(offset), '--format', 'json',
     ], { operation: '读取字段选项' }), '读取字段选项');
     if (!Array.isArray(data.options) || !Number.isInteger(Number(data.total))) {
-      throw new Error(`字段“${fieldId}”的选项分页响应不完整`);
+      throw new Error(`选择字段的选项分页响应不完整`);
     }
     const pageTotal = Number(data.total);
     if (total === undefined) total = pageTotal;
-    else if (pageTotal !== total) throw new Error(`字段“${fieldId}”选项读取期间总数变化`);
-    if (data.options.length === 0 && offset < total) throw new Error(`字段“${fieldId}”选项分页提前结束`);
+    else if (pageTotal !== total) throw new Error(`选择字段选项读取期间总数变化`);
+    if (data.options.length === 0 && offset < total) throw new Error(`选择字段选项分页提前结束`);
     for (const option of data.options) {
-      if (typeof option.name !== 'string') throw new Error(`字段“${fieldId}”包含无法识别的选项`);
+      if (typeof option.name !== 'string') throw new Error(`选择字段包含无法识别的选项`);
       names.push(option.name);
     }
     offset += data.options.length;
   }
-  if (names.length !== total) throw new Error(`字段“${fieldId}”选项完整性校验失败`);
+  if (names.length !== total) throw new Error(`选择字段选项完整性校验失败`);
   return new Set(names);
 }
 
 function readSelectOptionIndex(baseToken, tableId, fields) {
   const index = new Map();
   for (const field of fields) {
-    if (field.type === 'select') index.set(field.name, fieldOptionNames(baseToken, tableId, field.field_id || field.name));
+    if (field.type === 'select') index.set(field.name, fieldOptionNames(baseToken, tableId, field.id || field.field_id || field.name));
   }
   return index;
 }
@@ -681,7 +742,7 @@ async function main() {
     run.source_rev = sourceTableBefore.rev;
     const sourceFields = fieldList(sourceBase, sourceTableId, 'source');
     const targetFields = fieldList(targetBase, targetTableId, 'target');
-    const schema = validateSchema(sourceFields, targetFields);
+    const schema = validateSchema(sourceFields, resolvePrimary(targetBase, targetTableId, targetFields));
 
     const sourceRead = readAllRows(sourceBase, sourceTableBefore, pageSize, '源表');
     requireSourceSnapshot(sourceBase, sourceTableId, sourceTableBefore, sourceRead.rows, sourceRead.rev, '源表');
@@ -733,6 +794,7 @@ async function main() {
       mode: apply ? 'apply' : 'dry-run', planned_link_updates: linkCount,
       planned_deletion_markers: markers.length, missing_select_options: missingOptionCount,
       ambiguous_clears: ambiguousClears, lossy_dates: lossyDates, blocked,
+      target_count: targetRead.rows.length, mapped_rows: targetIndex.bySourceId.size,
       projected_rows: targetRead.rows.length + creates.length, max_rows: maxRows,
     });
     const sourceBeforeWrite = tableInfo(sourceBase, sourceTableId);

@@ -16,7 +16,8 @@
 
 先看两条 `schema_side` 的 `field_count` 和 `field_total`。v1.0.99 的 `+field-list` 返回一页字段和总数。字段清单缺失、为空或不完整时会在读取记录前停止。再看 `schema_check` 的布尔值和计数。诊断不包含字段名、选项值、表标识或行内容。
 
-- `schema_primary_missing` 表示没有可识别的主字段标记。若 `is_primary_present` 与 `primary_present` 均为 false，应核对 CLI 的字段元数据契约。即便 `sync_key_text=true`，也不能仅按名称或列顺序认定主字段。
+- 若目标表 v3 字段清单完全没有 `primary` 和 `is_primary` 标记，使用同一官方 CLI 和用户身份执行只读 `GET /open-apis/bitable/v1/apps/{app_token}/tables/{table_id}/fields`。逐页核对两份清单的全部字段 ID 和名称，要求 v1 唯一标记的索引列在两份清单中都为文本。成功后打印 `schema_check=bitable_v1` 的 JSON 统计，再执行原有字段校验。不会根据名称或列顺序猜测主字段。
+- `schema_primary_missing` 表示缺少可验证的主字段。若 v3 有标记但全为 false，直接阻断。`schema_index_*` 表示补充核验的清单或分页异常。接口无权限时也停止，禁止自动扩大授权。
 - `schema_primary_invalid` 或 `schema_primary_multiple` 表示标记格式不正确、相互矛盾或多个字段同时被标记。
 - `schema_primary_collision`、`schema_primary_reserved`、`schema_reserved_collision` 分别对应主字段与源字段、主字段与辅助字段、源字段与保留字段之间的名称冲突。
 - `schema_mismatch` 报告缺失字段数和不兼容字段数。其他 `schema_source_*`、`schema_target_*` 错误指明问题所在表。
