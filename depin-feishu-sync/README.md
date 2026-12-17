@@ -12,6 +12,15 @@
 
 两个工作流串行使用同一身份的 v4 加密缓存。旧 v1 至 v3 缓存不自动导入。缓存可能被清理，初始 BLOB 可能因刷新轮换失效。缺失、损坏或撤销时停止，检查授权并按需重新授权。不能将三次短时读取作为实际续期证据。必须另行验证刷新后跨 Runner 恢复、保存失败告警和灾难恢复。
 
+## 字段预检诊断
+
+先看两条 `schema_side` 的 `field_count` 和 `field_total`。v1.0.99 的 `+field-list` 返回一页字段和总数。字段清单缺失、为空或不完整时会在读取记录前停止。再看 `schema_check` 的布尔值和计数。诊断不包含字段名、选项值、表标识或行内容。
+
+- `schema_primary_missing` 表示没有可识别的主字段标记。若 `is_primary_present` 与 `primary_present` 均为 false，应核对 CLI 的字段元数据契约。即便 `sync_key_text=true`，也不能仅按名称或列顺序认定主字段。
+- `schema_primary_invalid` 或 `schema_primary_multiple` 表示标记格式不正确、相互矛盾或多个字段同时被标记。
+- `schema_primary_collision`、`schema_primary_reserved`、`schema_reserved_collision` 分别对应主字段与源字段、主字段与辅助字段、源字段与保留字段之间的名称冲突。
+- `schema_mismatch` 报告缺失字段数和不兼容字段数。其他 `schema_source_*`、`schema_target_*` 错误指明问题所在表。
+
 ## 本地验证
 
 Linux / Node.js 22，执行 `node --test depin-feishu-sync/sync.test.mjs`。使用模拟 CLI 和独立临时目录，无需真实账号。
