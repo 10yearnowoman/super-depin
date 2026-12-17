@@ -72,6 +72,7 @@ export function historyPlan(history, source, target) {
   const checks = unmanaged.map((r,i) => ({row:i+1, business_fields_empty:!r.populated,
     archive:r.populated ? match(r,historical) : null, source:r.populated ? match(r,current) : null}));
   const counts = {};
+  const boundaryCounts = {};
   const selected = [];
   incoming.forEach((r, i) => {
     let reason;
@@ -84,8 +85,9 @@ export function historyPlan(history, source, target) {
     else if (r.start < cutoff) reason = 'review_older_unmatched';
     else reason = 'new';
     counts[reason] = (counts[reason] || 0) + 1;
+    if (r.start === cutoff) boundaryCounts[reason] = (boundaryCounts[reason] || 0) + 1;
     if (reason === 'new' || reason === 'mapped') selected.push(source[i]);
   });
   return {selected, summary:{cutoff, archive_rows:history.length, archive_boundary_rows:dates.filter(d=>d===cutoff).length,
-    archive_missing_date:history.length-dates.length, counts, unmanaged_target_checks:checks}};
+    archive_missing_date:history.length-dates.length, counts, boundary_counts:boundaryCounts, unmanaged_target_checks:checks}};
 }

@@ -26,6 +26,18 @@ inputs:
   bootstrap:
     description: Explicit local authorization import on first runner
     default: 'false'
+  history-mode:
+    description: Set to true to compare the source against an archive table
+    default: ''
+  history-table-id:
+    description: Archive table ID in the target base
+    default: ''
+  history-expected-rows:
+    description: Expected archive row count
+    default: ''
+  history-expected-cutoff:
+    description: Expected latest archive start date
+    default: ''
 runs:
   using: composite
   steps:
@@ -133,6 +145,10 @@ runs:
         SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
         TARGET_BASE_TOKEN: ${{ inputs.target-base-token }}
         TARGET_TABLE_ID: ${{ inputs.target-table-id }}
+        FEISHU_HISTORY_MODE: ${{ inputs.history-mode }}
+        FEISHU_HISTORY_TABLE_ID: ${{ inputs.history-table-id }}
+        FEISHU_HISTORY_EXPECTED_ROWS: ${{ inputs.history-expected-rows }}
+        FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ inputs.history-expected-cutoff }}
       run: node depin-feishu-sync/sync.mjs --dry-run
 
     - name: Encrypt refreshed OAuth state after the read attempt

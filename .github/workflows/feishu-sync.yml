@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   plan:
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true') }}
+    if: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -43,3 +43,7 @@ jobs:
           target-base-token: ${{ secrets.TARGET_BASE_TOKEN }}
           target-table-id: ${{ secrets.TARGET_TABLE_ID }}
           auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
+          history-mode: ${{ vars.FEISHU_HISTORY_MODE }}
+          history-table-id: ${{ secrets.FEISHU_HISTORY_TABLE_ID }}
+          history-expected-rows: ${{ vars.FEISHU_HISTORY_EXPECTED_ROWS }}
+          history-expected-cutoff: ${{ vars.FEISHU_HISTORY_EXPECTED_CUTOFF }}

@@ -12,6 +12,7 @@ test('uses latest date in the entire archive and keeps new jobs on that date', (
   const result = historyPlan([a,b],rows,[]);
   assert.deepEqual(result.selected.map(x=>x.record_id),['s2','s3']);
   assert.deepEqual(result.summary.counts,{in_archive:1,new:2,review_older_unmatched:1,review_missing_identity_or_date:1});
+  assert.deepEqual(result.summary.boundary_counts,{in_archive:1,new:1});
 });
 
 test('preserves previously mapped records and flags changed, duplicate and unmanaged matches', () => {
