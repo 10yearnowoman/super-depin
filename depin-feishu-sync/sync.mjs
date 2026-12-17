@@ -112,9 +112,21 @@ function tableInfo(baseToken, tableId) {
   return { id: table.id, name: table.name, count: Number(table.records_count), rev: Number(table.rev) };
 }
 
-function fieldList(baseToken, tableId) {
+function fieldList(baseToken, tableId, side) {
   const data = requireOk(cli(['+field-list', '--base-token', baseToken, '--table-id', tableId, '--format', 'json'], { operation: 'field-list' }), '读取字段结构');
-  return data.fields || [];
+  // v1.0.99 returns a page plus total. Never infer a complete schema from a partial page.
+  const fields = data?.fields;
+  const total = Number.isSafeInteger(data?.total) && data.total >= 0 ? data.total : null;
+  const count = Array.isArray(fields) ? fields.length : null;
+  console.log(JSON.stringify({ schema_side: side, field_count: count, field_total: total }));
+  if (count === null || total === null || count !== total) {
+    throw new Error(`schema_${side}_incomplete 字段清单不完整或总数无效`);
+  }
+  if (!count) throw new Error(`schema_${side}_empty 字段清单为空`);
+  if (fields.some(f => typeof f?.name !== 'string' || !f.name.trim() || typeof f.type !== 'string' || !f.type.trim())) {
+    throw new Error(`schema_${side}_invalid 字段名称或类型无效`);
+  }
+  return fields;
 }
 
 function fieldOptionNames(baseToken, tableId, fieldId) {
@@ -211,37 +223,50 @@ function requireSourceSnapshot(baseToken, tableId, before, rows, rev, label) {
 function validateSchema(sourceFields, targetFields) {
   const targetByName = new Map(targetFields.map(field => [field.name, field]));
   const sourceByName = new Map(sourceFields.map(field => [field.name, field]));
-  if (sourceByName.size !== sourceFields.length) throw new Error('源表字段名称重复，无法安全映射');
-  const missing = [];
-  const incompatible = [];
+  const marked = targetFields.filter(f => f.is_primary === true || f.primary === true);
+  const malformed = targetFields.some(f =>
+    ['is_primary', 'primary'].some(k => Object.hasOwn(f, k) && typeof f[k] !== 'boolean') ||
+    (Object.hasOwn(f, 'is_primary') && Object.hasOwn(f, 'primary') && f.is_primary !== f.primary));
+  const helpers = ['源记录ID', '同步状态'];
+  // Only emit counts and booleans. Never log field names, IDs, option values or raw CLI data.
+  console.log(JSON.stringify({
+    schema_check: 'primary', primary_count: marked.length,
+    is_primary_present: targetFields.some(f => Object.hasOwn(f, 'is_primary')),
+    primary_present: targetFields.some(f => Object.hasOwn(f, 'primary')),
+    primary_flags_invalid: malformed,
+    sync_key_text: targetByName.get('同步主键')?.type === 'text',
+    helper_text_count: helpers.filter(name => targetByName.get(name)?.type === 'text').length,
+    source_duplicate_names: sourceFields.length - sourceByName.size,
+    target_duplicate_names: targetFields.length - targetByName.size,
+  }));
+  if (sourceByName.size !== sourceFields.length) throw new Error('schema_source_duplicate 源表字段名称重复');
+  if (targetByName.size !== targetFields.length) throw new Error('schema_target_duplicate 目标表字段名称重复');
+  if (helpers.some(name => sourceByName.has(name))) throw new Error('schema_reserved_collision 源字段与保留字段冲突');
+  if (malformed) throw new Error('schema_primary_invalid 主字段标记类型无效或相互矛盾');
+  if (!marked.length) throw new Error('schema_primary_missing 未识别到明确的主字段标记');
+  if (marked.length > 1) throw new Error('schema_primary_multiple 多个字段被标为主字段');
+  const primaryName = marked[0].name;
+  if (helpers.includes(primaryName)) throw new Error('schema_primary_reserved 主字段与辅助字段冲突');
+  if (sourceByName.has(primaryName)) throw new Error('schema_primary_collision 主字段与源字段重名');
+  if (marked[0].type !== 'text') throw new Error('schema_primary_type 主字段需为文本');
+  let missing = 0;
+  let incompatible = 0;
   const supportedTypes = new Set(['text', 'select', 'datetime', 'link']);
   for (const source of sourceFields) {
-    if (!supportedTypes.has(source.type)) incompatible.push(`${source.name}(不支持的源字段类型 ${source.type})`);
     const target = targetByName.get(source.name);
-    if (!target) { missing.push(source.name); continue; }
-    if (target.type !== source.type) incompatible.push(source.name);
+    if (!target) missing++;
+    if (!supportedTypes.has(source.type) || (target && target.type !== source.type)) incompatible++;
   }
-  for (const helper of ['源记录ID', '同步状态']) {
+  for (const helper of helpers) {
     const field = targetByName.get(helper);
-    if (!field) missing.push(helper);
-    else if (field.type !== 'text') incompatible.push(`${helper}(需为文本)`);
-  }
-  const primary = targetFields.find(field => field.is_primary || field.primary);
-  const primaryName = primary?.name;
-  if (!primaryName || primaryName === '同步状态' || targetByName.size !== targetFields.length ||
-      !sourceFields.length || [primaryName, '源记录ID', '同步状态'].some(name => sourceByName.has(name))) {
-    throw new Error('主字段或辅助字段冲突，或字段清单不完整');
+    if (!field) missing++;
+    else if (field.type !== 'text') incompatible++;
   }
   if (sourceFields.some(f => (f.type === 'link') !== (f.name === '父记录'))) {
     throw new Error('仅支持父记录自关联');
   }
-  if (!targetByName.has(primaryName)) missing.push(primaryName);
-  else if (targetByName.get(primaryName).type !== 'text') incompatible.push(`${primaryName}(主字段需为文本)`);
-  if (missing.length || incompatible.length) {
-    const bits = [];
-    if (missing.length) bits.push(`缺字段 ${missing.join('、')}`);
-    if (incompatible.length) bits.push(`类型不一致 ${incompatible.join('、')}`);
-    throw new Error(`字段预检失败：${bits.join('；')}`);
+  if (missing || incompatible) {
+    throw new Error(`schema_mismatch 字段预检失败 missing=${missing} incompatible=${incompatible}`);
   }
   return { primaryName, targetByName };
 }
@@ -509,7 +534,7 @@ function verifyOptionValuesInBatch(baseToken, tableId, batch, sourceIdForItem, m
 }
 
 function verifyAllSelectOptions(baseToken, tableId, sourceIndex, sourceFields) {
-  const targetOptions = readSelectOptionIndex(baseToken, tableId, fieldList(baseToken, tableId));
+  const targetOptions = readSelectOptionIndex(baseToken, tableId, fieldList(baseToken, tableId, 'target'));
   for (const field of sourceFields) {
     if (field.type !== 'select') continue;
     const options = targetOptions.get(field.name) || new Set();
@@ -654,8 +679,8 @@ async function main() {
     }
     run.source_count = sourceTableBefore.count;
     run.source_rev = sourceTableBefore.rev;
-    const sourceFields = fieldList(sourceBase, sourceTableId);
-    const targetFields = fieldList(targetBase, targetTableId);
+    const sourceFields = fieldList(sourceBase, sourceTableId, 'source');
+    const targetFields = fieldList(targetBase, targetTableId, 'target');
     const schema = validateSchema(sourceFields, targetFields);
 
     const sourceRead = readAllRows(sourceBase, sourceTableBefore, pageSize, '源表');

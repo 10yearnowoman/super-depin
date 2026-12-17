@@ -23,15 +23,28 @@ if (source && scenario === 'missing') delete rows[0].title;
 if (source && scenario === 'date') rows[0].date = '2026-12-01 10:20:56';
 const id = source ? 'tbl1' : 'tbl2';
 const fields = [{name:'title',type:'text'}, {name:'date',type:'datetime'}];
+if (source && scenario === 'no-source-fields') fields.length = 0;
+if (source && scenario === 'reserved') fields.push({name:'同步状态',type:'text'});
+if (source && scenario === 'redaction') fields.push({name:'private-fixture',type:'text'});
 if (!source) {
   fields.push(...['key','源记录ID','同步状态'].map(name => ({name,type:'text'})));
   fields[scenario === 'collision' ? 0 : 2].primary = true;
+  if (scenario === 'no-marker') { delete fields[2].primary; fields[2].name = '同步主键'; }
+  if (scenario === 'all-false') fields[2].primary = false;
+  if (scenario === 'is-primary') { delete fields[2].primary; fields[2].is_primary = true; }
+  if (scenario === 'two-markers') fields[0].is_primary = true;
+  if (scenario === 'non-boolean') fields[2].primary = 'false';
+  if (scenario === 'conflict') fields[2].is_primary = false;
+  if (scenario === 'helper-key') { delete fields[2].primary; fields[3].primary = true; }
+  if (scenario === 'duplicate-name') fields.push({...fields[0]});
+  if (scenario === 'wrong-type') fields[2].type = 'select';
 }
+const total = fields.length + (!source && scenario === 'truncated' ? 1 : 0);
 if (op === '+record-list') {
   fs.writeFileSync('records.ndjson', rows.map(r => JSON.stringify(r)).join('\\n'));
   console.log(JSON.stringify({table_id:id,rev:1,has_more:false,records_count:rows.length}));
 } else if (op === '+table-list' || op === '+field-list') {
-  console.log(JSON.stringify({ok:true,data:{fields,tables:[{id,rev:1,records_count:rows.length}]}}));
+  console.log(JSON.stringify({ok:true,data:{fields,total,tables:[{id,rev:1,records_count:rows.length}]}}));
 } else process.exit(99);
 `;
 
@@ -51,7 +64,36 @@ function run(t, scenario, flags = [], extra = {}) {
   assert.equal(result.error, undefined);
   assert.doesNotMatch(result.stdout + result.stderr, /private-fixture/);
   assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /batch|create|update|delete/);
+  if (result.stderr.includes('schema_')) {
+    assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /record-list|field-search-options/);
+    assert.doesNotMatch(fs.readFileSync(path.join(cwd, 'logs/sync.jsonl'), 'utf8'), /private-fixture/);
+  }
   return result;
+}
+
+test('explicit is_primary also supports a read-only plan', t => {
+  const r = run(t, 'is-primary', ['--dry-run']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /"primary_count":1/);
+  assert.match(r.stdout, /writes=0/);
+});
+for (const [scenario, code] of Object.entries({
+  'no-source-fields':'source_empty', truncated:'target_incomplete', reserved:'reserved_collision',
+  'duplicate-name':'target_duplicate', 'no-marker':'primary_missing', 'all-false':'primary_missing',
+  'two-markers':'primary_multiple', 'non-boolean':'primary_invalid', conflict:'primary_invalid',
+  'helper-key':'primary_reserved', 'wrong-type':'primary_type', collision:'primary_collision',
+  redaction:'mismatch',
+})) {
+  test('stop before row access: ' + scenario, t => {
+    const r = run(t, scenario, ['--dry-run']);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, new RegExp('schema_' + code + ' '));
+    if (scenario === 'no-marker') {
+      assert.match(r.stdout, /"sync_key_text":true/);
+      assert.match(r.stdout, /"primary_present":false/);
+    }
+    if (scenario === 'all-false') assert.match(r.stdout, /"primary_present":true/);
+  });
 }
 
 test('default mode only plans a creation', t => {
