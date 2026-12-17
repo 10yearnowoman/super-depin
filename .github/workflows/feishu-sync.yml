@@ -4,6 +4,9 @@ name: Feishu hiring sync (read-only plan)
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/feishu-sync.yml']
 
 permissions:
   contents: read
@@ -14,7 +17,7 @@ concurrency:
 
 jobs:
   plan:
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true') }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true') || (github.event_name == 'push' && github.event.before == 'bed04d536fdf52fec1bef9f911b5a35b8cf48fd3')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
