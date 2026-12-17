@@ -4,3 +4,10 @@ logs/
 *.ndjson
 *.manifest.json
 tmp/
+
+*.enc
+*.key
+*.blob
+.env.*
+!.env.example
+lark-cli-data/

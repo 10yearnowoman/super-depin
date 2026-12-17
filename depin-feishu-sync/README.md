@@ -1,29 +1,44 @@
-# 得聘飞书招聘表同步
+# 得聘飞书招聘表同步（只读验收阶段）
 
-此目录复用已完成全量同步与回读核验的 Node.js 同步程序，不重新实现业务逻辑。源表只读；目标表以源记录 ID 去重并增量更新。源表删除会标记“待确认删除”，不物理删除目标记录。源数据快照不完整或校验失败时，程序会在写入前停止并保留目标数据。
+当前两个云端入口都只读取飞书表。定时预检默认关闭。尚未验收长期刷新或生产同步。
 
-## GitHub Actions
+## 运行顺序
 
-工作流位于 `.github/workflows/feishu-sync.yml`，每小时运行，并支持手动触发。普通定时运行会恢复 OAuth 状态、运行同步、加密并保存更新后的状态。通过手动运行并将 `reauthorize` 设为 `true`，可以初始化或重新授权飞书用户身份。
+1. 在可信本地环境核验官方 lark-cli v1.0.99、应用配置、最小用户权限和刷新能力。源表只授予读权限。Windows 原生 DPAPI 状态不能靠复制目录迁移。使用 Linux 独立目录并先验证在干净环境恢复后可以读取。禁止在 Runner 发起设备授权。
+2. 在私有 Linux 会话中使用下方 bootstrap.sh 生成双目录加密包。遗失初代密钥时按下方 V2 迁移步骤操作。检查目录不含无关文件。将密文的 Base64 值安全配置到 LARK_AUTH_STATE_BLOB_V2，最长 49152 字符。密钥 LARK_AUTH_STATE_KEY_V2 必须是匹配的 64 位十六进制值。凭据、密文、密钥和招聘数据不得提交或输出。配置 SOURCE_BASE_TOKEN 和 SOURCE_TABLE_ID。
+3. 在 main 手动运行 feishu-auth-probe.yml。首次或重新授权时，使用新生成的 BLOB 并显式选择 bootstrap。常规运行不要选择。第一个 Runner 读取至多 10 行，第二、三个必须精确命中本次尝试上一台保存的缓存。失败后重跑整个探头，不能只重跑后半段。push 成功仅代表配置格式检查。
+4. 配置 TARGET_BASE_TOKEN 和 TARGET_TABLE_ID。手动运行 main 上的 feishu-sync.yml，核对计划、删除量、关联、选项、容量及 blocked。目标主字段必须是明确标注的专用文本字段，不能与源字段同名。源记录ID、同步状态为保留文本字段。只支持父记录自关联。读取权限不证明写入权限。
+5. 如需每小时第 17 分钟执行只读计划，将仓库变量 FEISHU_PLAN_SCHEDULE_ENABLED 设为 true。默认关闭。当前版本没有云端写入入口。
 
-在仓库 **Settings → Secrets and variables → Actions** 配置以下 Secrets：
+两个工作流串行使用同一身份的 v4 加密缓存。旧 v1 至 v3 缓存不自动导入。缓存可能被清理，初始 BLOB 可能因刷新轮换失效。缺失、损坏或撤销时停止，检查授权并按需重新授权。不能将三次短时读取作为实际续期证据。必须另行验证刷新后跨 Runner 恢复、保存失败告警和灾难恢复。
 
-- `SOURCE_BASE_TOKEN`：源 Base 标识
-- `SOURCE_TABLE_ID`：源数据表 ID
-- `TARGET_BASE_TOKEN`：得聘目标 Base 标识
-- `TARGET_TABLE_ID`：得聘目标数据表 ID
-- `LARK_AUTH_STATE_KEY`：32 字节随机值的 64 位十六进制字符串，用于加密 OAuth 状态
+## 本地验证
 
-Base 和数据表标识来自本机被忽略的 `.env`，不得提交到仓库。官方 lark-cli 使用其内置 OAuth 客户端；本流程不需要自定义 App Secret。不要把 Access Token、Refresh Token、App Secret 或招聘数据写入仓库或日志。
+Linux / Node.js 22，执行 `node --test depin-feishu-sync/sync.test.mjs`。使用模拟 CLI 和独立临时目录，无需真实账号。
 
-## OAuth 续期与持久化
+`node depin-feishu-sync/sync.mjs --dry-run` 需要真实读取权限。省略参数也只生成计划。只读模式不调用记录写入接口，但 CLI 可能更新本地 OAuth 状态。暂定保护阈值为新增删除标记超过 100 条或已映射记录的 5%。源表为空、字段缺失可能清空数据或时间精度丢失均阻断。删除仅标记待确认删除。
 
-官方 lark-cli 在访问令牌临近过期时自动刷新，并更新本机用户令牌存储。Linux 上该存储包含 AES-GCM 密文与主密钥文件。每次 Actions 运行会把整个 CLI 状态目录再用 `LARK_AUTH_STATE_KEY` 做 AES-256-GCM 外层加密，再存入 GitHub Actions Cache；下一次运行先恢复并解密。密钥只存在 Actions Secrets，缓存只包含密文。并发组串行运行，避免两个任务同时刷新并覆盖轮换后的 Refresh Token。同步失败时也会保存已更新的凭据。
+历史写入逻辑保留，仅本地显式 --apply 且进程启动前 FEISHU_SYNC_WRITE_ENABLED=true 才可能运行。当前未经生产验收，禁止在取得计划确认前启用。多批写入不具备事务回滚能力。
 
-缓存按 GitHub 默认保留策略维护，计划每小时运行可持续刷新缓存。缓存缺失/被清理或 OAuth 被撤销后，手动运行工作流并勾选 `reauthorize`，完成飞书官方设备授权即可恢复。
+## 授权验收边界
 
-## 日志与安全
+PR 的 fixture-1 到 fixture-3 只使用公开测试密钥和模拟序号，缓存前缀为 feishu-test-，与生产隔离。通过仅证明加密文件可以跨 Runner 传递。真实探头仍需独立验证。每次真实保存后必须精确回读并核对密文摘要。失败时按授权状态不确定处理，暂停后续调度。缓存回读不等于持久备份。
 
-每次执行写入 `logs/sync.jsonl`，包含时间、源/目标数量、增量数量和安全错误摘要，不含招聘记录内容；工作流把日志作为 7 天保留的 Actions artifact。同步会在源表和目标表分页读取、修订号、字段结构和容量预检通过后才开始写入；写后会回读核验。进程锁、记录 ID 去重、失败保护和删除待确认标记均由原程序保留。
+首次登录以 v1.0.99 的 JSON 结果为准。必须同时确认 authorization_complete、三项读取权限、无缺失权限和 refresh_token_issued=true。失败时禁止将该目录作为初始化状态。GitHub Actions 禁止登录。Codespaces 的浏览器交接、密钥配对和真实登录状态迁移尚未通过验收，暂不部署。
 
-`.env`、日志、临时数据、OAuth 状态及密钥都不会提交。
+## 首次授权工具（供受控验收）
+
+仅在已审查的固定提交、私有 Linux x86_64 终端使用。关闭录屏、终端共享和代理输入记录。不得将凭据粘贴给代理。确认已有自建应用发布，开启用户令牌刷新、具备表、字段、记录读取权限。使用专用、无其他登录的应用及账号。暂停计划任务并保证没有其他会话刷新同一份授权。
+
+### 初代 KEY 遗失且没有历史 BLOB 时
+
+1. 确认飞书应用已发布且审核生效，具备三项用户读取权限和刷新能力。独立检出受审核的 PR 提交，不要在其他业务的工作区中运行。仅使用已获授权的私有环境。Codespaces 默认 GitHub 身份可能无权管理仓库 Secrets。
+2. 在仓库根目录运行 `bash depin-feishu-sync/bootstrap.sh --check-rotation`。该命令核验源表 Secret 名称、V2 空位、固定版本 CLI 和浏览器启动器。不发起 OAuth，不保证写入权限。没有 Secrets 管理权限、无法交接浏览器、已有旧 BLOB 或已有任一 V2 条目时停止，禁止通过给公共工作流添加权限解决。
+3. 有权配置仓库且用户本人在场时，在不会被代理记录的私有终端运行 `bash depin-feishu-sync/bootstrap.sh --rotate`。本人输入 PREPARE，隐藏输入已有应用 ID 与 App Secret，浏览器完成授权。工具在内存生成 32 字节随机密钥，不读取或覆盖旧 Secret。授权和加密回读成功后，ROTATE 确认添加 LARK_AUTH_STATE_KEY_V2，UPLOAD 确认添加 LARK_AUTH_STATE_BLOB_V2。检查和上传不是原子事务，切勿并行操作。仅加密输出保留在私有临时目录。旧密钥不能解密新包，新密钥也无法找回历史凭据。
+4. 如果只写入 KEY_V2，保留原加密输出，核对它确实来自本次已成功写入密钥的终端。确认无并发修改且 BLOB_V2 仍缺失时，使用 `bash depin-feishu-sync/upload-bootstrap.sh /tmp/depin-export.XXXXXXXX/bootstrap.blob` 续传原文件。不得重新生成。如果未能确定密钥上传结果、丢失密文或发现其他冲突，请停止并审核。已存在完整 V2 时跳过新建，使用 check_pair 验证。不打印任何凭据。
+5. 两项 V2 都准备好后，再由部署负责人审核合并。此版本的云端工作流只认 V2，不自动回退。首次在 main 手动运行探头，仅开启 check_pair，确认 key_pair_verified=true，真实探头全部跳过。此模式只验证密钥和包结构，不能证明飞书授权。验证失败立即停止。成功后清理本次临时输出。
+6. 首次真实只读探头取消 check_pair，开启 bootstrap。确认三台 Runner 均成功且 oauth_ciphertext_readback=verified。第二次运行时两项都关闭，验证 v4 缓存恢复。不要重放已经轮换的 BLOB。真实续期必须跨令牌到期另验。未经批准禁止启用计划任务、写入目标表或清理旧 Secrets。
+
+### 工具边界
+
+脚本隔离 CLI 配置与 Linux 密钥目录，只封装 config/config.json 和 data/lark-cli。解密至新目录并运行 config show 不代表真实跨机令牌可用。浏览器无法安全打开、硬件绑定阻止迁移时应停止，不降低 DPoP 安全性。强制中止后检查本次会话的临时目录并安全清理。仅在另有受控 V2 密钥备份时才可使用 --prepare 离线准备密文；该命令不适用于初代 KEY 丢失场景。
