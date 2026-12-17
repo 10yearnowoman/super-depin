@@ -31,6 +31,11 @@ jobs:
 
       - name: Restore OAuth and calculate changes without writing
         uses: ./.github/actions/feishu-auth-probe
+        env:
+          FEISHU_HISTORY_MODE: ${{ vars.FEISHU_HISTORY_MODE }}
+          FEISHU_HISTORY_TABLE_ID: ${{ secrets.FEISHU_HISTORY_TABLE_ID }}
+          FEISHU_HISTORY_EXPECTED_ROWS: ${{ vars.FEISHU_HISTORY_EXPECTED_ROWS }}
+          FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ vars.FEISHU_HISTORY_EXPECTED_CUTOFF }}
         with:
           probe-index: plan
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}

@@ -746,10 +746,33 @@ async function main() {
 
     const sourceRead = readAllRows(sourceBase, sourceTableBefore, pageSize, '源表');
     requireSourceSnapshot(sourceBase, sourceTableId, sourceTableBefore, sourceRead.rows, sourceRead.rev, '源表');
-    const sourceIndex = buildSourceIndex(sourceRead.rows);
+    const fullSource = buildSourceIndex(sourceRead.rows);
     let targetRead = readAllRows(targetBase, targetTableBefore, pageSize, '目标表');
     requireSourceSnapshot(targetBase, targetTableId, targetTableBefore, targetRead.rows, targetRead.rev, '目标表');
     let targetIndex = buildTargetIndex(targetRead.rows);
+    let sourceIndex = fullSource;
+    let archiveBefore;
+    if (process.env.FEISHU_HISTORY_MODE === 'true' || process.env.FEISHU_HISTORY_TABLE_ID) {
+      const historyId = requiredEnv('FEISHU_HISTORY_TABLE_ID');
+      if (historyId === targetTableId || historyId === sourceTableId) throw new Error('历史快照必须是独立表');
+      archiveBefore = tableInfo(targetBase, historyId);
+      const historyFields = fieldList(targetBase, historyId, 'archive');
+      for (const fields of [sourceFields, historyFields]) {
+        for (const name of ['公司','岗位','开始时间','公告链接','投递链接']) {
+          if (!fields.some(f => f.name === name)) throw new Error('历史对照必需列缺失');
+        }
+      }
+      const archive = readAllRows(targetBase, archiveBefore, pageSize, '历史快照');
+      requireSourceSnapshot(targetBase, historyId, archiveBefore, archive.rows, archive.rev, '历史快照');
+      const { historyPlan } = await import('./history.mjs');
+      const {selected, summary} = historyPlan(archive.rows, sourceRead.rows, targetRead.rows);
+      console.log(JSON.stringify({history_plan:summary}));
+      if (summary.archive_rows !== Number(requiredEnv('FEISHU_HISTORY_EXPECTED_ROWS')) ||
+          summary.cutoff !== requiredEnv('FEISHU_HISTORY_EXPECTED_CUTOFF')) {
+        throw new Error('历史表与导入前核对的行数或最晚日期不一致');
+      }
+      sourceIndex = buildSourceIndex(selected);
+    }
     let plan = makePlan(sourceIndex, sourceFields, schema.primaryName, targetIndex, targetTableBefore.count, maxRows);
     const targetOptionIndex = readSelectOptionIndex(targetBase, targetTableId, targetFields);
     const missingBySourceId = findMissingSelectValues(sourceIndex, sourceFields, targetOptionIndex);
@@ -772,7 +795,7 @@ async function main() {
     run.parent_link_cells = sourceIndex.linkedCells;
     console.log(`候选计划：源表 ${sourceIndex.byId.size} 条，已映射 ${targetIndex.bySourceId.size} 条，待新增 ${creates.length} 条，待更新 ${ordinaryUpdates.updates.length} 条，新增选择项 ${missingOptionCount} 项，待处理关联 ${sourceIndex.linkedCells} 条。`);
 
-    const markers = makeDeletedMarkers(sourceIndex, targetIndex);
+    const markers = makeDeletedMarkers(fullSource, targetIndex);
     // Temporary IDs never leave the planning stage. New parents have no real target ID yet.
     const preview = buildTargetIndex([...targetRead.rows, ...creates.map(({ sourceId }, i) => ({
       record_id: 'preview-' + i, '源记录ID': sourceId,
@@ -788,7 +811,7 @@ async function main() {
         if (field.type === 'datetime' && nonEmpty(value) && !sameCell(value, writeDate(value), 'datetime')) lossyDates++;
       }
     }
-    const blocked = !sourceIndex.byId.size || markers.length > 100 ||
+    const blocked = !fullSource.byId.size || markers.length > 100 ||
       markers.length > targetIndex.bySourceId.size * 0.05 || ambiguousClears > 0 || lossyDates > 0;
     Object.assign(run, {
       mode: apply ? 'apply' : 'dry-run', planned_link_updates: linkCount,
@@ -812,6 +835,9 @@ async function main() {
       appendLog({ ...run, status: 'planned', finished_at: new Date().toISOString() });
       console.log('dry_run=success writes=0');
       return;
+    }
+    if (archiveBefore && tableInfo(targetBase, archiveBefore.id).rev !== archiveBefore.rev) {
+      throw new Error('历史表在预检期间发生变化');
     }
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'depin-feishu-write-'));
     if (ordinaryUpdates.updates.length) {
@@ -846,7 +872,7 @@ async function main() {
     if (sourceBeforeDeleteMark.rev !== sourceTableBefore.rev || sourceBeforeDeleteMark.count !== sourceTableBefore.count) {
       throw new Error('源表在同步期间发生变化，已跳过待删除标记；下次运行会重新取完整快照');
     }
-    const deletionMarkers = makeDeletedMarkers(sourceIndex, verifiedTargetIndex);
+    const deletionMarkers = makeDeletedMarkers(fullSource, verifiedTargetIndex);
     if (deletionMarkers.length !== markers.length || deletionMarkers.some((item, i) => item.recordId !== markers[i].recordId)) {
       throw new Error('待确认删除计划变化，已停止');
     }
