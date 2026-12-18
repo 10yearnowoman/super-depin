@@ -27,7 +27,12 @@ test('local master entry point writes only the target, verifies source and archi
   const live=[{...old,record_id:'recS',工作地点:['北京','上海']},{...old,record_id:'recFresh',公司:'丙',岗位:'设计',公告链接:'https://example.com/jobs/500',投递链接:'',开始时间:'2026-10-15',工作地点:['北京'],父记录:[{id:'recS'}]}];
   fs.writeFileSync(state,JSON.stringify({arch:archive,src:live,dst:[{record_id:'recBlank'}]}));
   fs.writeFileSync(cli,`#!/usr/bin/env node
-const fs=require('node:fs'),file=process.env.TEST_TABLES,state=JSON.parse(fs.readFileSync(file)),a=process.argv.slice(2),op=a[1],arg=k=>a[a.indexOf(k)+1],id=arg('--table-id');
+const fs=require('node:fs'),file=${JSON.stringify(state)},state=JSON.parse(fs.readFileSync(file)),a=process.argv.slice(2),op=a[1],arg=k=>a[a.indexOf(k)+1],id=arg('--table-id');
+if(fs.existsSync(file+'.cloud')){
+ const write=op==='+record-batch-create'||op==='+record-batch-update';
+ if(arg('--as')!==(write?'bot':'user'))process.exit(91);
+ if(write && (id!=='dst'||arg('--base-token')!=='dstbase'||process.env.TEST_TABLES||!process.env.LARKSUITE_CLI_CONFIG_DIR.endsWith('/feishu-master-writer/config')))process.exit(92);
+}
 const names=['公司','岗位','工作地点','招聘类型','开始时间','公告链接','投递链接','父记录'];
 const fields=names.map(name=>({name,id:name,type:({工作地点:'select',父记录:'link',开始时间:'datetime'})[name]||'text'}));
 const reply=data=>console.log(JSON.stringify({ok:true,data}));
@@ -44,15 +49,26 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
  fs.writeFileSync(file,JSON.stringify(state));reply({});
 }else process.exit(90);
 `,{mode:0o700});
-  const run=flag=>spawnSync(process.execPath,['sync.mjs',flag],{cwd:dir,encoding:'utf8',env:{PATH:process.env.PATH,
+  const run=(flag,extra={})=>spawnSync(process.execPath,['sync.mjs',flag],{cwd:dir,encoding:'utf8',env:{PATH:process.env.PATH,
     SOURCE_BASE_TOKEN:'srcbase',TARGET_BASE_TOKEN:'dstbase',SOURCE_TABLE_ID:'src',TARGET_TABLE_ID:'dst',FEISHU_HISTORY_TABLE_ID:'arch',
-    FEISHU_HISTORY_EXPECTED_ROWS:'3',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-10-02',FEISHU_SYNC_WRITE_ENABLED:'true',LARK_CLI:cli,TEST_TABLES:state}});
+    FEISHU_HISTORY_EXPECTED_ROWS:'3',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-10-02',FEISHU_SYNC_WRITE_ENABLED:'true',LARK_CLI:cli,TEST_TABLES:state,...extra}});
   const plan=run('--master-plan');assert.equal(plan.status,0,plan.stderr);assert.equal(JSON.parse(fs.readFileSync(state)).dst.length,1);
-  const applied=run('--master-apply');assert.equal(applied.status,0,applied.stderr);
+  const ref='refs/heads/cursor/feishu-history-check-dfad';
+  const cloud={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',FEISHU_MASTER_REQUEST:'import-master',
+    GITHUB_REPOSITORY:'10yearnowoman/super-depin',GITHUB_REF:ref,
+    GITHUB_WORKFLOW_REF:'10yearnowoman/super-depin/.github/workflows/feishu-sync.yml@'+ref,RUNNER_TEMP:dir};
+  for(const overrides of [{GITHUB_EVENT_NAME:'schedule'},{GITHUB_EVENT_NAME:'pull_request'},{GITHUB_REF:'refs/heads/other'},
+    {FEISHU_MASTER_REQUEST:'plan'},{GITHUB_WORKFLOW_REF:'other-workflow'},{FEISHU_SYNC_WRITE_ENABLED:'false'}]){
+    const blocked=run('--master-apply',{...cloud,...overrides});
+    assert.notEqual(blocked.status,0);assert.match(blocked.stderr,/写入未授权/);
+  }
+  fs.writeFileSync(state+'.cloud','1');
+  const applied=run('--master-apply',cloud);assert.equal(applied.status,0,applied.stderr);
   const after=JSON.parse(fs.readFileSync(state));assert.deepEqual(after.src,live);assert.deepEqual(after.arch,archive);
   assert.equal(after.dst.length,4);assert.match(applied.stdout,/"verified_business_rows":3/);
   assert.deepEqual(after.dst.find(r=>r.公司==='乙').工作地点,['北京','上海']);
   assert.deepEqual(after.dst.find(r=>r.公司==='丙').父记录,[{id:after.dst.find(r=>r.公司==='甲').record_id}]);
+  fs.unlinkSync(state+'.cloud');
   const retry=run('--master-apply');assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/"created":0/);
   after.dst.find(r=>r.公司==='甲').岗位='他人修改';fs.writeFileSync(state,JSON.stringify(after));
   const conflict=run('--master-apply');assert.notEqual(conflict.status,0);assert.deepEqual(JSON.parse(fs.readFileSync(state)),after);

@@ -38,6 +38,15 @@ inputs:
   history-expected-cutoff:
     description: Expected latest archive start date
     default: ''
+  master-write:
+    description: Run a manual master import with an isolated target application
+    default: 'false'
+  writer-app-id:
+    description: Target-only Feishu app ID
+    default: ''
+  writer-app-secret:
+    description: Target-only Feishu app secret
+    default: ''
 runs:
   using: composite
   steps:
@@ -138,7 +147,7 @@ runs:
       run: node depin-feishu-sync/probe.mjs
 
     - name: Compute read-only plan
-      if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' }}
+      if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' && inputs.master-write != 'true' }}
       shell: bash
       env:
         SOURCE_BASE_TOKEN: ${{ inputs.source-base-token }}
@@ -150,6 +159,39 @@ runs:
         FEISHU_HISTORY_EXPECTED_ROWS: ${{ inputs.history-expected-rows }}
         FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ inputs.history-expected-cutoff }}
       run: node depin-feishu-sync/sync.mjs --dry-run
+
+    - name: Configure the target-only application for this job
+      if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' && inputs.master-write == 'true' }}
+      shell: bash
+      env:
+        WRITER_ID: ${{ inputs.writer-app-id }}
+        WRITER_SECRET: ${{ inputs.writer-app-secret }}
+      run: |
+        set +x
+        set -euo pipefail
+        umask 077
+        [[ "$WRITER_ID" =~ ^cli_[a-zA-Z0-9_-]+$ && -n "$WRITER_SECRET" ]] || { echo "::error::Configure FEISHU_WRITER_APP_ID and FEISHU_WRITER_APP_SECRET in feishu-master-write"; exit 1; }
+        writer="$RUNNER_TEMP/feishu-master-writer"
+        mkdir -m 700 "$writer"
+        mkdir -m 700 "$writer/home" "$writer/config" "$writer/data"
+        printf '%s\n' "$WRITER_SECRET" | env -i PATH="$PATH" HOME="$writer/home" LANG=C.UTF-8 \
+          LARKSUITE_CLI_CONFIG_DIR="$writer/config" LARKSUITE_CLI_DATA_DIR="$writer/data" \
+          "$LARK_CLI" config init --brand feishu --app-id "$WRITER_ID" --app-secret-stdin >/dev/null 2>&1 || { echo "::error::Target app setup failed"; exit 1; }
+
+    - name: Import and read back the recruitment master table
+      if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' && inputs.master-write == 'true' }}
+      shell: bash
+      env:
+        FEISHU_MASTER_REQUEST: import-master
+        FEISHU_SYNC_WRITE_ENABLED: 'true'
+        SOURCE_BASE_TOKEN: ${{ inputs.source-base-token }}
+        SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
+        TARGET_BASE_TOKEN: ${{ inputs.target-base-token }}
+        TARGET_TABLE_ID: ${{ inputs.target-table-id }}
+        FEISHU_HISTORY_TABLE_ID: ${{ inputs.history-table-id }}
+        FEISHU_HISTORY_EXPECTED_ROWS: ${{ inputs.history-expected-rows }}
+        FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ inputs.history-expected-cutoff }}
+      run: node depin-feishu-sync/sync.mjs --master-apply
 
     - name: Encrypt refreshed OAuth state after the read attempt
       id: seal_auth
@@ -207,5 +249,5 @@ runs:
       shell: bash
       run: |
         set -eu
-        rm -rf -- "${RUNNER_TEMP:?}/feishu-session"
+        rm -rf -- "${RUNNER_TEMP:?}/feishu-session" "$RUNNER_TEMP/feishu-master-writer"
         rm -f -- "$RUNNER_TEMP/depin-lark-auth."{enc,original,sha256}

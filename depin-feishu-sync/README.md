@@ -1,6 +1,16 @@
-# 得聘飞书招聘表同步（只读验收阶段）
+# 得聘飞书招聘表同步
 
-当前两个云端入口都只读取飞书表。定时预检默认关闭。尚未验收长期刷新或生产同步。
+常规任务读取飞书表，首次总表导入使用单独的手动操作。
+
+## 首次写入招聘岗位总表
+
+1. 在飞书开放平台准备一个专门写入总表的企业自建应用。进入「权限管理」，选择应用身份的「新增记录」（`base:record:create`）和「更新记录」（`base:record:update`）。发布包含这两项权限的版本，如企业要求则由管理员审批。
+2. 打开「DEPIN CAREER｜招聘岗位数据库」，在「更多」中选择「添加文档应用」，添加上一步的应用并授予编辑权限。如果启用了高级权限，把可新增、可编辑的范围限定在「招聘岗位总表」。源表、归档和总表回读由原来的用户身份负责。
+3. 在 GitHub 仓库 Settings → Environments 中建立 `feishu-master-write`，部署分支限制为本次核对分支 `cursor/feishu-history-check-dfad`。在 Environment secrets 保存 `FEISHU_WRITER_APP_ID` 和 `FEISHU_WRITER_APP_SECRET`，值来自写入应用的「凭证与基础信息」。仅将密钥输入 GitHub 的 Secret 输入框。
+4. Actions → Feishu hiring sync → Run workflow，选同一分支，operation 选 `import-master`。可在同一仓库用 `gh workflow run feishu-sync.yml --ref cursor/feishu-history-check-dfad -f operation=import-master` 发起相同的手动运行。若 Environment 配置了审批，请核对分支和提交后批准。
+5. 任务读取最新源表和归档，保留暂缓项，以稳定主键分批写入，只补已确认的关联。查看日志末尾的 `master_verified: true`、`created`、`verified_business_rows` 和 `verified_total_rows`，并确认整个任务最终成功。若中途失败，先看日志，再用同一提交重跑：已核实的相同行会跳过，发现冲突会停止。
+
+`plan` 是默认只读模式。定时任务只做预检。写入身份使用 Runner 临时目录，作业结束后清理，OAuth 缓存只保存原来的读取身份。
 
 ## 运行顺序
 
@@ -8,7 +18,7 @@
 2. 在私有 Linux 会话中使用下方 bootstrap.sh 生成双目录加密包。遗失初代密钥时按下方 V2 迁移步骤操作。检查目录不含无关文件。将密文的 Base64 值安全配置到 LARK_AUTH_STATE_BLOB_V2，最长 49152 字符。密钥 LARK_AUTH_STATE_KEY_V2 必须是匹配的 64 位十六进制值。凭据、密文、密钥和招聘数据不得提交或输出。配置 SOURCE_BASE_TOKEN 和 SOURCE_TABLE_ID。
 3. 在 main 手动运行 feishu-auth-probe.yml。首次或重新授权时，使用新生成的 BLOB 并显式选择 bootstrap。常规运行不要选择。第一个 Runner 读取至多 10 行，第二、三个必须精确命中本次尝试上一台保存的缓存。失败后重跑整个探头，不能只重跑后半段。push 成功仅代表配置格式检查。
 4. 配置 TARGET_BASE_TOKEN 和 TARGET_TABLE_ID。手动运行 main 上的 feishu-sync.yml，核对计划、删除量、关联、选项、容量及 blocked。目标主字段必须是明确标注的专用文本字段，不能与源字段同名。源记录ID、同步状态为保留文本字段。只支持父记录自关联。读取权限不证明写入权限。
-5. 如需每小时第 17 分钟执行只读计划，将仓库变量 FEISHU_PLAN_SCHEDULE_ENABLED 设为 true。默认关闭。当前版本没有云端写入入口。
+5. 如需每小时第 17 分钟执行只读计划，将仓库变量 FEISHU_PLAN_SCHEDULE_ENABLED 设为 true。默认关闭。
 
 两个工作流串行使用同一身份的 v4 加密缓存。旧 v1 至 v3 缓存不自动导入。缓存可能被清理，初始 BLOB 可能因刷新轮换失效。缺失、损坏或撤销时停止，检查授权并按需重新授权。不能将三次短时读取作为实际续期证据。必须另行验证刷新后跨 Runner 恢复、保存失败告警和灾难恢复。
 
@@ -24,7 +34,7 @@
 
 ## 本地验证
 
-Linux / Node.js 22，执行 `node --test depin-feishu-sync/sync.test.mjs`。使用模拟 CLI 和独立临时目录，无需真实账号。
+Linux / Node.js 22，执行 `node --test depin-feishu-sync/*.test.mjs`。使用模拟 CLI 和独立临时目录，无需真实账号。
 
 `node depin-feishu-sync/sync.mjs --dry-run` 需要真实读取权限。省略参数也只生成计划。只读模式不调用记录写入接口，但 CLI 可能更新本地 OAuth 状态。暂定保护阈值为新增删除标记超过 100 条或已映射记录的 5%。源表为空、字段缺失可能清空数据或时间精度丢失均阻断。删除仅标记待确认删除。
 

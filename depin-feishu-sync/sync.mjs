@@ -8,7 +8,13 @@ import { fileURLToPath } from 'node:url';
 const args = process.argv.slice(2);
 const master = args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
 const apply = args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
-const writeAllowed = apply && process.env.FEISHU_SYNC_WRITE_ENABLED === 'true' && process.env.GITHUB_ACTIONS !== 'true';
+const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && master && apply &&
+  process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.FEISHU_MASTER_REQUEST === 'import-master' &&
+  process.env.GITHUB_REPOSITORY === '10yearnowoman/super-depin' &&
+  ['refs/heads/main','refs/heads/cursor/feishu-history-check-dfad'].includes(process.env.GITHUB_REF) &&
+  process.env.GITHUB_WORKFLOW_REF === `${process.env.GITHUB_REPOSITORY}/.github/workflows/feishu-sync.yml@${process.env.GITHUB_REF}`;
+const writeAllowed = apply && process.env.FEISHU_SYNC_WRITE_ENABLED === 'true' &&
+  (process.env.GITHUB_ACTIONS !== 'true' || cloudWriter);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = path.join(ROOT, 'logs', 'sync.jsonl');
 const LOCK_PATH = path.join(ROOT, '.sync.lock');
@@ -65,20 +71,34 @@ function cli(args, options = {}) {
   if (!writeAllowed && !['+table-list', '+field-list', '+record-list', '+field-search-options'].includes(args[0])) {
     throw new Error('只读模式禁止写入');
   }
+  const isMutation = ['+record-batch-create','+record-batch-update'].includes(args[0]);
+  if (cloudWriter && isMutation) {
+    if (args[1] !== '--base-token' || args[2] !== requiredEnv('TARGET_BASE_TOKEN') ||
+        args[3] !== '--table-id' || args[4] !== requiredEnv('TARGET_TABLE_ID')) {
+      throw new Error('写入目标与招聘岗位总表不符');
+    }
+    return runCli(['base', ...args], {...options, writer:true});
+  }
+  if (cloudWriter && !['+table-list','+field-list','+record-list','+field-search-options'].includes(args[0])) {
+    throw new Error('总表任务不支持该操作');
+  }
   return runCli(['base', ...args], options);
 }
 
 function runCli(args, options) {
   const cliPath = process.env.LARK_CLI || 'lark-cli';
   const isWindowsShim = process.platform === 'win32' && !/\.(exe|com)$/i.test(cliPath);
-  const result = spawnSync(cliPath, [...args, '--as', 'user'], {
+  const writer = options.writer ? path.join(requiredEnv('RUNNER_TEMP'),'feishu-master-writer') : null;
+  const cliEnv = writer ? {PATH:process.env.PATH, LANG:'C.UTF-8', HOME:path.join(writer,'home'),
+    LARKSUITE_CLI_CONFIG_DIR:path.join(writer,'config'), LARKSUITE_CLI_DATA_DIR:path.join(writer,'data')} : process.env;
+  const result = spawnSync(cliPath, [...args, '--as', writer ? 'bot' : 'user'], {
     cwd: options.cwd || ROOT,
     encoding: 'utf8',
     windowsHide: true,
     shell: isWindowsShim,
     timeout: options.timeout || 180000,
     maxBuffer: 16 * 1024 * 1024,
-    env: process.env,
+    env: cliEnv,
   });
   if (result.error) {
     const error = new Error(`lark-cli 无法完成 ${options.operation || 'API'} 操作`);
@@ -617,11 +637,11 @@ function batchWrite(operation, baseToken, tableId, items, scratch, progressName,
     let args;
     if (operation === 'create') {
       fs.writeFileSync(file, JSON.stringify({ create_records: batch.map(item => item.fields) }), { mode: 0o600 });
-      args = ['+record-batch-create', '--base-token', baseToken, '--table-id', tableId, '--json', `@${file}`, '--format', 'json'];
+      args = ['+record-batch-create', '--base-token', baseToken, '--table-id', tableId, '--json', `@${path.basename(file)}`, '--format', 'json'];
     } else {
       const updateRecords = Object.fromEntries(batch.map(item => [item.recordId, item.fields]));
       fs.writeFileSync(file, JSON.stringify({ update_records: updateRecords }), { mode: 0o600 });
-      args = ['+record-batch-update', '--base-token', baseToken, '--table-id', tableId, '--json', `@${file}`, '--format', 'json'];
+      args = ['+record-batch-update', '--base-token', baseToken, '--table-id', tableId, '--json', `@${path.basename(file)}`, '--format', 'json'];
     }
     const response = cli(args, { cwd: scratch, operation: `${progressName} 批量写入` });
     requireOk(response, `${progressName}批量写入`);
