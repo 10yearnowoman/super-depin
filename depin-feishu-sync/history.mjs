@@ -80,7 +80,7 @@ function describe(row, normalized) {
       }
     } catch { /* A text label does not identify a posting. */ }
   }
-  return {start, keys, values, posting, exact:JSON.stringify(values), populated:values.some(Boolean), identified:Boolean(company && (position || keys.length))};
+  return {raw:row, start, keys, values, posting, exact:JSON.stringify(values), populated:values.some(Boolean), identified:Boolean(company && (position || keys.length))};
 }
 
 function index(rows) {
@@ -217,7 +217,7 @@ function distinctSeasons(left, right) {
   return (left === '春招' && right === '秋招') || (left === '秋招' && right === '春招');
 }
 const mutable = new Set(['截止日期','是否免笔试','备注','招聘亮点','标记','公司行业']);
-function preview(revised, targets) {
+function preview(revised, targets, onDecision) {
   const {archived, incoming, reasons, summary} = revised;
   const archiveGroups = groupBy(archived, r => r.exact);
   const sourceGroups = groupBy(incoming, r => r.exact);
@@ -226,6 +226,9 @@ function preview(revised, targets) {
   const announcement = r => detailUrl(field(r,'公告链接'));
   const archiveLinks = groupBy(archive, announcement);
   const sourceLinks = groupBy(sources, announcement);
+  const application = r => detailUrl(field(r,'投递链接'));
+  const archiveApplications = groupBy(archive,application);
+  const sourceApplications = groupBy(sources,application);
   const archiveKeys = new Map();
   for (const row of archive) {
     for (const key of new Set(row.keys)) {
@@ -253,16 +256,39 @@ function preview(revised, targets) {
     const exactArchive = archiveGroups.get(exact);
     const close = [...new Set(row.keys.flatMap(key => archiveKeys.get(key) || []))];
     let outcome;
+    let updatedArchive = archivePeers[0];
+    const applyKey=application(row);
+    const applyPeers=applyKey ? archiveApplications.get(applyKey) || [] : [];
+    const validUrl = text => { try { const url=new URL(text); return url.protocol==='https:' && !url.username && !url.password; } catch { return false; } };
+    const sameExcept=(old,excluded)=>columns.every((k,i)=>k===excluded || row.values[i]===old.values[i]);
     if (entries.some(e=>e.reason==='mapped' || e.reason==='review_existing_target')) outcome = 'hold_existing_target';
     else if (!row.identified) outcome = 'hold_insufficient_identity';
     else if (exactArchive) outcome = 'already_in_history';
     else if (!row.start) outcome = 'hold_missing_start';
+    else if (applyPeers.length===1 && sourceApplications.get(applyKey)?.length===1 &&
+             row.identified && field(row,'公司') && field(row,'岗位') && field(row,'工作地点') && field(row,'招聘类型') &&
+             validUrl(field(row,'公告链接')) && sameExcept(applyPeers[0],'公告链接') &&
+             !sourceGroups.has(applyPeers[0].exact) &&
+             !(sourceLinks.get(announcement(applyPeers[0])) || []).some(peer=>peer.exact!==row.exact)) {
+      updatedArchive=applyPeers[0];
+      outcome='update_history_in_place';
+      updated++;
+      increment(changedFields,'公告链接');
+    }
     else if (row.posting && archivePeers.length===1 && sourceLinks.get(link)?.length===1 &&
              row.posting === archivePeers[0].posting) {
       const old = archivePeers[0];
       const differences = columns.filter((k,i)=>row.values[i]!==old.values[i]);
       // Preserve archive values when the source cell is empty.
-      if (differences.every(k=>mutable.has(k))) {
+      const applyLink = field(row,'投递链接');
+      const oldApply = field(old,'投递链接');
+      // Stable one-to-one announcement, unchanged job identity and all other
+      // columns. Never equate two different application URLs by domain alone.
+      const onlyTracking = differences.length === 1 && differences[0] === '投递链接' &&
+        trackingFreeUrl(applyLink) && trackingFreeUrl(applyLink) === trackingFreeUrl(oldApply);
+      const sameRecruitment = differences.length===1 && differences[0]==='投递链接' &&
+        validUrl(applyLink) && (onlyTracking || !oldApply || (!validUrl(oldApply) && !/^https?:/i.test(oldApply)));
+      if (differences.every(k=>mutable.has(k)) || sameRecruitment) {
         const changes = differences.filter(k=>field(row,k));
         for (const k of changes) increment(changedFields,k);
         outcome = changes.length ? 'update_history_in_place' : 'preserve_history';
@@ -277,6 +303,7 @@ function preview(revised, targets) {
     } else if (before==='review_older_unmatched') outcome='hold_older_unmatched';
     else if (archivePeers.length>1 || close.length>1 || sourceLinks.get(link)?.length>1) outcome='hold_multiple_candidates';
     else outcome='hold_identity_or_round';
+    if (onDecision) onDecision(outcome, entries.map(e=>e.row), exactArchive?.[0] ?? updatedArchive);
     if (outcome.startsWith('hold_') && close.length===1) {
       const diff = columns.filter((k,i)=>row.values[i]!==close[0].values[i]).join('、') || '无字段差异';
       unresolvedDifferences[diff]=(unresolvedDifferences[diff] || 0)+entries.length;
@@ -300,4 +327,44 @@ function preview(revised, targets) {
     projected_business_rows:history.business_rows+added,
     target_business_rows_before:nonemptyTarget,target_other_rows_before:targets.length-nonemptyTarget,
     initial_projection_applicable:nonemptyTarget===0};
+}
+
+
+function trackingFreeUrl(text) {
+  try {
+    const url = new URL(text);
+    if (!['http:','https:'].includes(url.protocol) || url.username || url.password) return '';
+    for (const name of [...url.searchParams.keys()]) if (/^utm_(source|medium|campaign|term|content)$/i.test(name)) url.searchParams.delete(name);
+    return url.href;
+  } catch { return ''; }
+}
+
+// This local plan carries actual values. Only its numeric summary may be logged.
+export function masterRows(history, source) {
+  const revised = classify(history,source,[],true);
+  const groups = groupBy(revised.archived,r=>r.exact);
+  const records = new Map();
+  for (const [exact,group] of groups) {
+    if (!group[0].identified) continue;
+    const anchor = [...group].sort((a,b)=>String(a.raw.record_id).localeCompare(String(b.raw.record_id),'en'))[0];
+    if (!anchor.raw.record_id) throw new Error('归档缺少记录标识');
+    records.set(exact,{key:'archive:'+anchor.raw.record_id, archive:anchor, source:null, aliases:[]});
+  }
+  const result = preview(revised,[],(outcome,rows,old)=>{
+    if (outcome.startsWith('hold_')) return;
+    const ordered = [...rows].sort((a,b)=>String(a.raw.record_id).localeCompare(String(b.raw.record_id),'en'));
+    const first = ordered[0];
+    const ids = ordered.map(r=>r.raw.record_id);
+    if (ids.some(id=>!id)) throw new Error('源表缺少记录标识');
+    if (outcome==='new' || outcome==='new_distinct_round') {
+      records.set(first.exact,{key:'source:'+ids[0],archive:null,source:first,aliases:ids});
+    } else {
+      const entry=records.get(old?.exact);
+      if (!entry || entry.source) throw new Error('同一历史记录的来源对应关系不唯一');
+      entry.source=first;
+      entry.aliases=ids;
+    }
+  });
+  if (records.size!==result.projected_business_rows) throw new Error('总表明细与预览数量不一致');
+  return {records:[...records.values()],summary:result,cutoff:revised.summary.cutoff};
 }

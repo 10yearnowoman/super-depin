@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {masterRows} from './history.mjs';
+
+const old = {record_id:'recA',公司:'甲',岗位:'研发',工作地点:'北京 上海',招聘类型:'春招',开始时间:'2026/10/02',公告链接:'https://example.com/jobs/123',投递链接:'https://example.com/apply?id=234'};
+
+test('keeps application IDs distinct and accepts only equivalent tracking URLs for the same announcement',()=>{
+  const source={...old,record_id:'recS',工作地点:['北京','上海'],投递链接:old.投递链接+'&utm_source=news'};
+  const result=masterRows([old],[source]);
+  assert.deepEqual(result.records[0].aliases,['recS']);
+  assert.equal(result.summary.updates_within_history,1);
+  const other=masterRows([old],[{...source,投递链接:'https://example.com/apply?id=235'}]);
+  assert.deepEqual(other.records[0].aliases,[]);
+  assert.equal(other.summary.pending.hold_changed_business_fields,1);
+});
+
+test('local master entry point writes only the target, verifies source and archive values, and resumes idempotently',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'master-test-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  for(const name of ['sync.mjs','history.mjs']) fs.copyFileSync(new URL(name,import.meta.url),path.join(dir,name));
+  const state=path.join(dir,'state.json'), cli=path.join(dir,'mock');
+  const archive=[old,{...old,record_id:'recA2'}, {...old,record_id:'recOnly',公司:'乙',岗位:'采购'}];
+  const live=[{...old,record_id:'recS',工作地点:['北京','上海']},{...old,record_id:'recFresh',公司:'丙',岗位:'设计',公告链接:'https://example.com/jobs/500',投递链接:'',开始时间:'2026-10-15',工作地点:['北京'],父记录:[{id:'recS'}]}];
+  fs.writeFileSync(state,JSON.stringify({arch:archive,src:live,dst:[{record_id:'recBlank'}]}));
+  fs.writeFileSync(cli,`#!/usr/bin/env node
+const fs=require('node:fs'),file=process.env.TEST_TABLES,state=JSON.parse(fs.readFileSync(file)),a=process.argv.slice(2),op=a[1],arg=k=>a[a.indexOf(k)+1],id=arg('--table-id');
+const names=['公司','岗位','工作地点','招聘类型','开始时间','公告链接','投递链接','父记录'];
+const fields=names.map(name=>({name,id:name,type:({工作地点:'select',父记录:'link',开始时间:'datetime'})[name]||'text'}));
+const reply=data=>console.log(JSON.stringify({ok:true,data}));
+if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':id,rev:state[id].length,records_count:state[id].length}))});
+else if(op==='+field-list'){
+ if(id==='dst')fields.push({name:'同步主键',type:'text',primary:true},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
+ reply({fields,total:fields.length});
+}else if(op==='+field-search-options')reply({options:[{name:'北京'},{name:'上海'}],total:2});
+else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rows.length,table_id:id,records_count:rows.length,has_more:false}));}
+else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
+ const payload=JSON.parse(fs.readFileSync(arg('--json').slice(1)));
+ if(payload.create_records)for(const row of payload.create_records)state.dst.push({...row,record_id:'recT'+state.dst.length});
+ else for(const [key,changes] of Object.entries(payload.update_records))Object.assign(state.dst.find(r=>r.record_id===key),changes);
+ fs.writeFileSync(file,JSON.stringify(state));reply({});
+}else process.exit(90);
+`,{mode:0o700});
+  const run=flag=>spawnSync(process.execPath,['sync.mjs',flag],{cwd:dir,encoding:'utf8',env:{PATH:process.env.PATH,
+    SOURCE_BASE_TOKEN:'srcbase',TARGET_BASE_TOKEN:'dstbase',SOURCE_TABLE_ID:'src',TARGET_TABLE_ID:'dst',FEISHU_HISTORY_TABLE_ID:'arch',
+    FEISHU_HISTORY_EXPECTED_ROWS:'3',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-10-02',FEISHU_SYNC_WRITE_ENABLED:'true',LARK_CLI:cli,TEST_TABLES:state}});
+  const plan=run('--master-plan');assert.equal(plan.status,0,plan.stderr);assert.equal(JSON.parse(fs.readFileSync(state)).dst.length,1);
+  const applied=run('--master-apply');assert.equal(applied.status,0,applied.stderr);
+  const after=JSON.parse(fs.readFileSync(state));assert.deepEqual(after.src,live);assert.deepEqual(after.arch,archive);
+  assert.equal(after.dst.length,4);assert.match(applied.stdout,/"verified_business_rows":3/);
+  assert.deepEqual(after.dst.find(r=>r.公司==='乙').工作地点,['北京','上海']);
+  assert.deepEqual(after.dst.find(r=>r.公司==='丙').父记录,[{id:after.dst.find(r=>r.公司==='甲').record_id}]);
+  const retry=run('--master-apply');assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/"created":0/);
+  after.dst.find(r=>r.公司==='甲').岗位='他人修改';fs.writeFileSync(state,JSON.stringify(after));
+  const conflict=run('--master-apply');assert.notEqual(conflict.status,0);assert.deepEqual(JSON.parse(fs.readFileSync(state)),after);
+});
+
+test('a unique job-specific application can anchor an updated announcement but a shared portal cannot',()=>{
+  for(const [application, matches] of [['https://example.org/jobs/876',true],['https://example.org/careers',false]]){
+    const archive={...old,投递链接:application};
+    const src={...archive,record_id:'recS',公告链接:'https://news.example.org/articles/432'};
+    const result=masterRows([archive],[src]);
+    assert.equal(result.records[0].aliases.length,matches?1:0);
+    assert.equal(result.summary.updates_within_history,matches?1:0);
+  }
+});
