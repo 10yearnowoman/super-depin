@@ -350,6 +350,23 @@ function requireSourceSnapshot(baseToken, tableId, before, rows, rev, label) {
   if (rows.length !== before.count) throw new Error(`${label}完整记录校验失败，已停止写入`);
 }
 
+// The user-facing index can show a company shared by many jobs.
+// Only the separate stable key can identify a record in the master.
+const gridIgnored = new Set(['标记', '标记 (1)', '招聘亮点', '薪资']);
+function checkGridKeys(rows) {
+  const keys = new Set();
+  for (const row of rows) {
+    const key = row.同步主键, id = row.源记录ID;
+    const linked = typeof id === 'string' && id && ['正常','待确认删除'].includes(row.同步状态);
+    const archived = !nonEmpty(id) && row.同步状态 === '历史归档';
+    if (typeof key !== 'string' || keys.has(key) ||
+        !(linked && key === 'source:' + id || (linked || archived) && /^archive:rec[A-Za-z0-9_-]+$/.test(key))) {
+      throw new Error('总表同步主键或来源绑定不完整，禁止按公司名推断');
+    }
+    keys.add(key);
+  }
+}
+
 function validateSchema(sourceFields, targetFields) {
   const targetByName = new Map(targetFields.map(field => [field.name, field]));
   const sourceByName = new Map(sourceFields.map(field => [field.name, field]));
@@ -358,6 +375,14 @@ function validateSchema(sourceFields, targetFields) {
     ['is_primary', 'primary'].some(k => Object.hasOwn(f, k) && typeof f[k] !== 'boolean') ||
     (Object.hasOwn(f, 'is_primary') && Object.hasOwn(f, 'primary') && f.is_primary !== f.primary));
   const helpers = ['源记录ID', '同步状态'];
+  const companyIndex = master && marked.length === 1 && marked[0].name === '公司名称';
+  if (master && (targetByName.has('同步键') || sourceByName.has('同步主键') || sourceByName.has('公司名称'))) {
+    throw new Error('总表迁移未完成或同步列名称冲突');
+  }
+  if (companyIndex) {
+    helpers.push('同步主键');
+    if (sourceByName.get('公司')?.type !== 'text') throw new Error('公司字段无效');
+  }
   // Only emit counts and booleans. Never log field names, IDs, option values or raw CLI data.
   console.log(JSON.stringify({
     schema_check: 'primary', primary_count: marked.length,
@@ -398,7 +423,7 @@ function validateSchema(sourceFields, targetFields) {
   if (missing || incompatible) {
     throw new Error(`schema_mismatch 字段预检失败 missing=${missing} incompatible=${incompatible}`);
   }
-  return { primaryName, targetByName };
+  return { primaryName: companyIndex ? '同步主键' : primaryName, companyIndex, targetByName };
 }
 
 function canonicalDate(value) {
@@ -844,7 +869,8 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     }
     for (const f of fields) {
       if (f.type==='link') continue;
-      const live = entry.source?.raw[f.name], historic = entry.archive?.raw[f.name];
+      const from = f.name === '公司名称' ? '公司' : f.name;
+      const live = entry.source?.raw[from], historic = entry.archive?.raw[from];
       let value = nonEmpty(live) ? live : historic;
       if (!nonEmpty(value)) continue;
       if (f.type==='select') value=nonEmpty(live) ? selectLabels(value) : options.get(f.name)(value);
@@ -876,7 +902,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   const daily=cloudWriter || (!apply && ['daily-plan','daily-sync'].includes(process.env.FEISHU_MASTER_REQUEST));
   const changes=[];
   const businessColumns = ['公司','公司行业','招聘类型','工作地点','开始时间','截止日期','是否免笔试',
-    '岗位','公告链接','投递链接','届次','学历要求','备注','标记','招聘亮点'];
+    '岗位','公告链接','投递链接','届次','学历要求','备注','公司名称'];
   function inspect(rows,collect=false) {
     const seen=new Map();
     const conflicts = new Map();
@@ -1203,7 +1229,7 @@ async function main() {
     }
     run.source_count = sourceTableBefore.count;
     run.source_rev = sourceTableBefore.rev;
-    const sourceFields = fieldList(sourceBase, sourceTableId, 'source');
+    const sourceFields = fieldList(sourceBase, sourceTableId, 'source').filter(f => !master || !gridIgnored.has(f.name));
     const targetFields = fieldList(targetBase, targetTableId, 'target');
     if (apply && !master && targetTableBefore.name === '招聘岗位总表') throw new Error('招聘岗位总表请使用日期筛选后的总表导入模式');
     const schema = validateSchema(sourceFields, resolvePrimary(targetBase, targetTableId, targetFields));
@@ -1234,6 +1260,7 @@ async function main() {
         if (['daily-plan','daily-sync'].includes(process.env.FEISHU_MASTER_REQUEST) &&
             (sourceTableBefore.name!=='秋招&春招汇总' || archiveBefore.name!=='招聘历史快照｜2026-09' ||
              schema.primaryName!=='同步主键')) throw new Error('同步表身份不符合预期');
+        if (schema.companyIndex) checkGridKeys(targetRead.rows);
         const {masterRows} = await import('./history.mjs');
         const model = masterRows(archive.rows,sourceRead.rows,targetRead.rows,schema.primaryName);
         console.log(JSON.stringify({master_snapshot:{
@@ -1262,7 +1289,9 @@ async function main() {
           choices.set(field, archiveChoiceReader(field, [...labels, ...targetOptions.get(field)],
             archive.rows, sourceRead.rows, targetRead.rows));
         }
-        runMaster(model,sourceFields,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
+        // Display is derived from the same resolved company, including archive fallback.
+        const synced = schema.companyIndex ? [...sourceFields, schema.targetByName.get('公司名称')] : sourceFields;
+        runMaster(model,synced,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
           fullSource,choices,maxRows,pageSize,scratch,snap,targetOptions,sourceOptions);
         return;
       }

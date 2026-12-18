@@ -44,13 +44,16 @@ if(op==='+table-list' && fs.existsSync(file+'.read502')){
 }
 if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':id==='src'?'秋招&春招汇总':'招聘历史快照｜2026-09',rev:rev(id),records_count:state[id].length}))});
 else if(op==='+field-list'){
- if(id==='dst')fields.push({name:'同步主键',type:'text',primary:true},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
+ const grid=fs.existsSync(file+'.grid');
+ if(grid && id==='src')for(const name of ['标记','标记 (1)','薪资','招聘亮点'])fields.push({name,type:'text'});
+ if(grid && id==='dst')fields.push({name:'公司名称',type:'text',primary:true},{name:'标记',type:'text'});
+ if(id==='dst')fields.push({name:'同步主键',type:'text',primary:!grid},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
  reply({fields,total:fields.length});
 }else if(op==='+field-search-options'){const options=['北京','上海','旧城','New Town','春招'].filter(v=>!(id==='dst' && v==='上海' && fs.existsSync(file+'.gap'))).map(name=>({name}));reply({options,total:options.length});}
 else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rev(id),table_id:id,records_count:rows.length,has_more:false}));}
 else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
  const payload=JSON.parse(fs.readFileSync(arg('--json').slice(1)));
- if(payload.create_records)for(const row of payload.create_records)state.dst.push({...row,record_id:'recT'+state.dst.length});
+ if(payload.create_records)for(const row of payload.create_records)state.dst.push({...row,record_id:(fs.existsSync(file+'.grid')?'recGrid':'recT')+state.dst.length});
  else for(const [key,changes] of Object.entries(payload.update_records))Object.assign(state.dst.find(r=>r.record_id===key),changes);
  fs.appendFileSync(file+'.rev','1');
  fs.writeFileSync(file,JSON.stringify(state));
@@ -186,6 +189,39 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   assert.equal(checked.dst.filter(r=>r.源记录ID==='recRecovery').length,1);
   assert.deepEqual(checked.arch,populated.arch);
   assert.deepEqual(checked.src,interrupted.src);
+  // The visible company is never a record identity. Repeated labels must not merge jobs.
+  fs.writeFileSync(state+'.grid','1');
+  const grid=structuredClone(checked);
+  grid.dst=grid.dst.filter(r=>r.同步主键);
+  for(const r of grid.dst) r.公司名称=r.公司;
+  for(const r of grid.src) Object.assign(r,{标记:'unused','标记 (1)':'unused',薪资:'unused',招聘亮点:'unused'});
+  grid.dst[0].标记='manual';
+  fs.writeFileSync(state,JSON.stringify(grid));
+  const gridPlan=run('--master-plan',{...cloud,FEISHU_MASTER_REQUEST:'daily-plan'});
+  assert.equal(gridPlan.status,0,gridPlan.stderr);
+  assert.match(gridPlan.stdout,/"planned_create":0,"planned_delete":0,"planned_update":0/);
+  const broken=structuredClone(grid);
+  delete broken.dst[0].同步主键;
+  fs.writeFileSync(state,JSON.stringify(broken));
+  const reject=run('--master-apply',cloud);
+  assert.notEqual(reject.status,0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),broken);
+  grid.src.find(r=>r.record_id==='recFresh').公司='同名公司';
+  grid.src.push({...live[1],公司:'同名公司',岗位:'公关',record_id:'recAnother',公告链接:'https://example.org/jobs/9955'});
+  fs.writeFileSync(state,JSON.stringify(grid));
+  const change=run('--master-apply',cloud);
+  assert.equal(change.status,0,change.stderr);
+  const updated=JSON.parse(fs.readFileSync(state));
+  const sameName=updated.dst.filter(r=>r.公司名称==='同名公司');
+  assert.equal(sameName.length,2);
+  assert.equal(new Set(sameName.map(r=>r.同步主键)).size,2);
+  assert.ok(sameName.every(r=>r.公司===r.公司名称));
+  assert.equal(updated.dst[0].标记,'manual');
+  assert.ok(updated.dst.every(r=>!r.薪资&&!r.招聘亮点));
+  const stable=run('--master-plan',cloud);
+  assert.equal(stable.status,0,stable.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),updated);
+
 
 });
 
