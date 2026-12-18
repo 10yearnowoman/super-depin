@@ -58,7 +58,7 @@ describe('DeepSeek upstream error diagnostics', () => {
     'https://api.deepseek.com/chat/completions',
     'https://api.deepseek.com/v1',
     'https://api.deepseek.com?version=1',
-  ])('rejects malformed or unexpected DeepSeek Base URL: %s', async (baseUrl) => {
+  ])('rejects malformed or unexpected DeepSeek Base URL: %s', async (baseUrl: string) => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
@@ -101,7 +101,7 @@ describe('DeepSeek upstream error diagnostics', () => {
     [429, 'rate_limited'],
     [500, 'service_busy'],
     [503, 'service_busy'],
-  ])('maps provider status %s to %s without exposing upstream text', async (status, errorType) => {
+  ])('maps provider status %s to %s without exposing upstream text', async (status: number, errorType: string) => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: `provider_${status}`, message: 'sensitive upstream response' } }), { status, headers: { 'content-type': 'application/json' } })))
 
     const error = await generate().catch((caught) => caught)

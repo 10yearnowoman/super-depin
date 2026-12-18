@@ -1,0 +1,5 @@
+import {expect,it} from 'vitest'
+import {agentAccessMessage,catalogStatusLabel,runtimeLabel,resultLabel} from './runtime-status'
+it('does not confuse configured credentials with a successful real call',()=>{expect(runtimeLabel({ok:true,deepseek_configured:true,model_connection_status:'unverified'})).toContain('尚未验证');expect(runtimeLabel({ok:true,deepseek_configured:false})).toContain('未配置')})
+it('explains access-limit failures without calling a correct code wrong',()=>{expect(agentAccessMessage({error:'agent_access_rate_limit_schema_missing'})).toContain('尚未被判定为错误');expect(agentAccessMessage({error:'agent_access_rate_limit_unavailable',code_accepted:true})).toContain('不要更换访问码');expect(catalogStatusLabel('unbound',0)).toContain('不是零条匹配')})
+it('labels rules, model explanation and career Demo separately',()=>{expect(resultLabel({demo_mode:false,execution_mode:'rules'})).toContain('未调用模型');expect(resultLabel({demo_mode:false,execution_mode:'rules_with_model_explanation'})).toContain('推荐发送不是模型生成');expect(resultLabel({demo_mode:true})).toContain('Demo');expect(resultLabel({demo_mode:false})).toContain('未确认')})

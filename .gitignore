@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 dist/
+.pages-functions-build/
 .vite/
 *.tsbuildinfo
 .env
@@ -22,7 +23,13 @@ SECOND_STAGE_REVIEW.md
 *_REPORT.md
 agent/RUNTIME_LOAD_POLICY.md
 agents/
-server/
+/server/*
+!/server/local-env.mjs
+!/server/index.mjs
+!/server/knowledge.mjs
+!/server/providers.mjs
+!/server/schemas.mjs
+!/server/engine.test.mjs
 tools/resume-matcher/
 agent/knowledge/business_confirmations.md
 agent/knowledge/deprecated_facts.md
@@ -47,3 +54,19 @@ tools/resume-matcher/output/
 tools/resume-matcher/__pycache__/
 tools/resume-matcher/**/__pycache__/
 tools/resume-matcher/tests/sample_resume.docx
+
+# Business inputs and normalized private job records must never enter this public repository.
+/_local_inputs/
+
+# Locally supplied business source package (never a public runtime asset).
+/得聘迭代资料包/
+/得聘迭代资料包.zip
+
+!/server/sqlite-d1.mjs
+!/server/customer-local.mjs
+!/server/customer-http.mjs
+!/server/customer-context.test.mjs
+
+!/server/customer-http.test.mjs
+!/server/assessment-proxy.mjs
+!/server/assessment-proxy.test.mjs

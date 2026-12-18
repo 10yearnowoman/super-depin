@@ -1,0 +1,9 @@
+.env
+data
+app_data
+.git
+__pycache__
+*.pyc
+tests
+*.zip
+README_DEPLOY.md
