@@ -1031,6 +1031,37 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     bound_source_rows:bound,missing_option_cells:missingCells,invalid_choices:invalidChoices,blocked}));
   if (unsafeMarkers) throw new Error('待确认删除数量超过保护阈值，未写入');
   if (apply && blocked) throw new Error('选择项缺失或字段不兼容，已在写入前停止');
+  if (!apply && process.env.GITHUB_EVENT_NAME==='push') {
+    const industry='公司行业';
+    const ordered=[...expected.values()].map(fields=>({fields}));
+    const prefix=ordered.slice(0,5000).filter(item=>existing.has(item.fields[primary])).length;
+    const safe=ordered.slice(5000).filter(({fields:v})=>
+      !parents.get(v[primary])?.length && ['公司','岗位','开始时间','公司行业','工作地点','招聘类型'].every(k=>nonEmpty(v[k])) &&
+      (nonEmpty(v['投递链接']) || nonEmpty(v['公告链接'])) &&
+      fields.every(f=>!nonEmpty(v[f.name]) || (f.type==='select'
+        ? v[f.name].every(x=>targetOptions.get(f.name).has(x))
+        : ['text','datetime'].includes(f.type) && typeof v[f.name]==='string')));
+    const candidate=safe.sort((a,b)=>Object.keys(b.fields).length-Object.keys(a.fields).length)[0];
+    if (!candidate) throw new Error('没有完整且选项匹配的候选岗位');
+    const key=candidate.fields[primary];
+
+    console.log(JSON.stringify({canary_recheck:{count:target.length,matched:existing.size,
+      first_5000_matched:prefix,eligible:safe.length,expected_candidate:seenCandidate(),unmatched:target.length-existing.size,
+      other_changes:changes.length+markers.length+restored+plannedLinks}}));
+    function seenCandidate(){return existing.has(key)&&!nonEmpty(existing.get(key)['父记录']);}
+    const field=fieldList(base,table.id,'target').find(f=>f.name===industry);
+    const detail=requireOk(runCli(['base','+field-get','--base-token',base,'--table-id',table.id,
+      '--field-id',field.id || field.field_id || industry,'--format','json'],{operation:'行业字段读取'}),'字段读取');
+    const definition=detail.field ?? detail;
+    console.log(JSON.stringify({canary_schema:{multiple:definition.multiple===true,select:definition.type==='select',
+      option_count:definition.options?.length ?? null,dynamic:!!definition.dynamic_options_source,
+      color_complete:definition.options?.every(o=>o.hue && o.lightness) ?? false,
+      default_present:nonEmpty(definition.default_value),description_present:nonEmpty(definition.description),
+      other_keys:Object.keys(definition).filter(k=>!['name','type','id','field_id','multiple','options','description','default_value','primary','is_primary'].includes(k)).length}}));
+
+    checkInputs();
+    if (tableInfo(base,table.id).rev!==table.rev) throw new Error('回读时总表变更');
+  }
   if (!apply) { console.log('master_plan=success writes=0'); return; }
   checkInputs();
   const liveTarget=tableInfo(base,table.id);
