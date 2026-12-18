@@ -6,7 +6,7 @@ run-name: Feishu ${{ github.event_name == 'workflow_dispatch' && inputs.operatio
     - cron: "17 19 * * *"  # 03:17 Asia/Shanghai
   # Commission exactly once on the reviewed rollout merge, never on ordinary pushes.
   push:
-    branches: [main, 'cursor/feishu-history-check-dfad']
+    branches: [main]
     paths: ['.github/workflows/feishu-sync.yml']
   workflow_dispatch:
     inputs:
@@ -121,55 +121,6 @@ jobs:
           history-mode: 'true'
           writer-app-id: ${{ inputs.operation == 'sync' && secrets.FEISHU_WRITER_APP_ID || '' }}
           writer-app-secret: ${{ inputs.operation == 'sync' && secrets.FEISHU_WRITER_APP_SECRET || '' }}
-          source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
-          source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
-          target-base-token: ${{ secrets.TARGET_BASE_TOKEN }}
-          target-table-id: ${{ secrets.TARGET_TABLE_ID }}
-          auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
-          history-table-id: ${{ secrets.FEISHU_HISTORY_TABLE_ID }}
-          history-expected-rows: ${{ env.FEISHU_HISTORY_EXPECTED_ROWS }}
-          history-expected-cutoff: ${{ env.FEISHU_HISTORY_EXPECTED_CUTOFF }}
-
-      - name: Report failed reconciliation
-        if: failure()
-        run: echo '::error::Check OAuth persistence and run a read-only plan before resuming. No automatic write replay.'
-
-  maintenance:
-    if: >-
-      github.event_name == 'push' && github.repository == '10yearnowoman/super-depin' &&
-      github.ref == 'refs/heads/cursor/feishu-history-check-dfad' &&
-      github.event.before == 'a5181195ccb18187ebf1491efa47f94aa8b4b0a2' && github.run_attempt == 1
-    concurrency:
-      group: feishu-hiring-sync
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    environment: feishu-master-write
-    steps:
-      - name: Check out the single-use revision
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Check maintenance revision
-        env:
-          PAUSE: ${{ vars.FEISHU_MASTER_PAUSED }}
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$PAUSE" != true ]]
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-
-      - name: Read only - review company and optional columns
-        uses: ./.github/actions/feishu-auth-probe
-        with:
-          probe-index: plan
-          master-write: 'true'
-          history-mode: 'true'
-          writer-app-id: ${{ secrets.FEISHU_WRITER_APP_ID }}
-          writer-app-secret: ${{ secrets.FEISHU_WRITER_APP_SECRET }}
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
           target-base-token: ${{ secrets.TARGET_BASE_TOKEN }}
