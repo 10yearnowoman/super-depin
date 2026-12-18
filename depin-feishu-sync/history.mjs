@@ -4,6 +4,14 @@ const columns = ['公司','公司行业','招聘类型','工作地点','开始�
 const linkFields = ['公告链接','投递链接'];
 const formatter = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit'});
 
+export const masterStartDay = '2026-02-25';
+export function retention(value) {
+  if (value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length)) return 'undated';
+  const date=day(value);
+  if (!date) return 'unrecognized';
+  return date < masterStartDay ? 'older' : 'keep';
+}
+
 function day(value) {
   if (typeof value === 'number' && value >= 1e9 && value < 1e14) {
     return formatter.format(new Date(value < 1e11 ? value * 1000 : value));
@@ -340,7 +348,7 @@ function trackingFreeUrl(text) {
 }
 
 // This local plan carries actual values. Only its numeric summary may be logged.
-export function masterRows(history, source) {
+export function masterRows(history, source, target = [], primary = '同步主键') {
   const revised = classify(history,source,[],true);
   const groups = groupBy(revised.archived,r=>r.exact);
   const records = new Map();
@@ -366,5 +374,41 @@ export function masterRows(history, source) {
     }
   });
   if (records.size!==result.projected_business_rows) throw new Error('总表明细与预览数量不一致');
-  return {records:[...records.values()],summary:result,cutoff:revised.summary.cutoff};
+  // A stored source ID is stronger evidence than a heuristic match on the next run.
+  const byKey = new Map([...records.values()].map(row=>[row.key,row]));
+  const byAlias = new Map([...records.values()].flatMap(row=>row.aliases.map(id=>[id,row])));
+  const liveById = new Map(revised.incoming.map(row=>[row.raw.record_id,row]));
+  for (const row of target) {
+    const key=row[primary], id=row['源记录ID'], live=liveById.get(id);
+    if (!live || typeof key!=='string' || !(key.startsWith('archive:') || key==='source:'+id)) continue;
+    const existing=byKey.get(key), classified=byAlias.get(id);
+    if (classified?.key===key) continue;
+    if (classified || existing?.source) throw new Error('已绑定的源记录与新的匹配冲突');
+    if (existing) {existing.source=live; existing.aliases=[id];}
+    else if (key==='source:'+id) byKey.set(key,{key,archive:null,source:live,aliases:[id]});
+  }
+  const withoutDate=row=>JSON.stringify(row.values.filter((_,i)=>columns[i]!=='开始时间'));
+  const liveByContent=groupBy(revised.incoming,withoutDate);
+  const historicByContent=groupBy([...groups.values()].map(group=>group[0]),withoutDate);
+  const retained=[], excluded={older:0,undated:0,unrecognized:0};
+  let historical=0, fresh=0;
+  for (const entry of byKey.values()) {
+    let status=retention((entry.source || entry.archive).raw['开始时间']);
+    if (!entry.source && status==='keep') {
+      const identity=withoutDate(entry.archive);
+      const peers=liveByContent.get(identity) || [];
+      if (historicByContent.get(identity)?.length===1 && peers.length===1 &&
+          (entry.archive.posting || detailUrl(field(entry.archive,'公告链接')))) {
+        const evidence=retention(peers[0].raw['开始时间']);
+        if (evidence==='older' || evidence==='undated') status=evidence;
+      }
+    }
+    if (status!=='keep') {excluded[status]++;continue;}
+    retained.push(entry);
+    if (entry.archive) historical++; else fresh++;
+  }
+  retained.sort((a,b)=>(a.source || a.archive).start.localeCompare((b.source || b.archive).start) || a.key.localeCompare(b.key));
+  return {records:retained,summary:{...result, before_retention_business_rows:records.size,
+    retained_history:historical,retained_new:fresh,retention_excluded:excluded,
+    keep_from:masterStartDay,projected_business_rows:retained.length},cutoff:revised.summary.cutoff};
 }

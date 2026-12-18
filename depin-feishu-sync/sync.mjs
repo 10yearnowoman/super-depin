@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import os from 'node:os';
+import {retention} from './history.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,8 @@ const args = process.argv.slice(2);
 const master = args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
 const apply = args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
 const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && master && apply &&
-  process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.FEISHU_MASTER_REQUEST === 'import-master' &&
+  (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
+   (process.env.GITHUB_EVENT_NAME === 'schedule' && process.env.GITHUB_REF === 'refs/heads/main')) && process.env.FEISHU_MASTER_REQUEST === 'import-master' &&
   process.env.GITHUB_REPOSITORY === '10yearnowoman/super-depin' &&
   ['refs/heads/main','refs/heads/cursor/feishu-history-check-dfad'].includes(process.env.GITHUB_REF) &&
   process.env.GITHUB_WORKFLOW_REF === `${process.env.GITHUB_REPOSITORY}/.github/workflows/feishu-sync.yml@${process.env.GITHUB_REF}`;
@@ -68,10 +70,10 @@ function safeError(err) {
 }
 
 function cli(args, options = {}) {
-  if (!writeAllowed && !['+table-list', '+field-list', '+record-list', '+field-search-options'].includes(args[0])) {
+  if (!writeAllowed && !['+table-list', '+field-list', '+record-list', '+record-get', '+field-search-options'].includes(args[0])) {
     throw new Error('只读模式禁止写入');
   }
-  const isMutation = ['+record-batch-create','+record-batch-update'].includes(args[0]);
+  const isMutation = ['+record-batch-create','+record-batch-update','+record-delete'].includes(args[0]);
   if (cloudWriter && isMutation) {
     if (args[1] !== '--base-token' || args[2] !== requiredEnv('TARGET_BASE_TOKEN') ||
         args[3] !== '--table-id' || args[4] !== requiredEnv('TARGET_TABLE_ID')) {
@@ -79,7 +81,7 @@ function cli(args, options = {}) {
     }
     return runCli(['base', ...args], {...options, writer:true});
   }
-  if (cloudWriter && !['+table-list','+field-list','+record-list','+field-search-options'].includes(args[0])) {
+  if (cloudWriter && !['+table-list','+field-list','+record-list','+record-get','+field-search-options'].includes(args[0])) {
     throw new Error('总表任务不支持该操作');
   }
   return runCli(['base', ...args], options);
@@ -755,7 +757,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   }
   const parents=new Map();
   for (const entry of model.records) {
-    const sets=entry.aliases.map(id=>(fullSource.parents.get(id)||[]).map(parent=>{
+    const sets=entry.aliases.map(id=>(fullSource.parents.get(id)||[]).filter(parent=>retention(fullSource.byId.get(parent)?.['开始时间'])==='keep').map(parent=>{
       if (!aliases.has(parent)) throw new Error('父记录仍待核对，请保留原关联');
       return aliases.get(parent);
     })).map(list=>[...new Set(list)].sort());
@@ -764,35 +766,72 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   }
   // Initial load is create-only. A retry accepts previous verified rows and
   // stops on conflicting edits rather than replacing them.
-  function inspect(rows) {
+  const daily=process.env.GITHUB_EVENT_NAME==='schedule' && cloudWriter;
+  const changes=[];
+  function inspect(rows,collect=false) {
     const seen=new Map();
     for (const row of rows) {
       const key=row[primary];
       if (!key && !nonEmpty(row['源记录ID']) && !nonEmpty(row['同步状态']) && fields.every(f=>!nonEmpty(row[f.name]))) continue;
       const values=expected.get(key);
-      if (!values || seen.has(key)) throw new Error('总表存在无法对应或重复的业务记录');
+      if (!values) continue;
+      if (seen.has(key)) throw new Error('总表存在重复的同步主键');
+      const patch={};
       for (const f of fields.filter(f=>f.type!=='link')) {
-        if (!sameCell(values[f.name],row[f.name],f.type)) throw new Error('总表业务字段与计划不符，已保留现值');
+        if (sameCell(values[f.name],row[f.name],f.type)) continue;
+        if (!collect || !daily || !row['源记录ID'] || row['源记录ID']!==values['源记录ID']) {
+          throw new Error('总表业务字段与计划不符，已保留现值');
+        }
+        patch[f.name]=values[f.name] ?? null;
       }
+      if (Object.keys(patch).length) changes.push({recordId:row.record_id,fields:patch});
       if ((row['源记录ID']||'')!==(values['源记录ID']||'') || row['同步状态']!==values['同步状态']) throw new Error('总表来源标识不符');
       seen.set(key,row);
     }
     return seen;
   }
-  const existing=inspect(target);
+  function expired(row) {
+    const status=retention(row['开始时间']);
+    if (status==='unrecognized') throw new Error('总表开始时间格式无法识别，已保留该行');
+    if (status!=='keep') return true;
+    const mapped=fullSource.byId.get(row['源记录ID']);
+    if (!mapped) return false;
+    const current=retention(mapped['开始时间']);
+    return current==='older' || current==='undated';
+  }
+  const stale=target.filter(expired);
+  const eligible=target.filter(row=>!expired(row));
+  const existing=inspect(eligible,true);
   const creates=[...expected].filter(([key])=>!existing.has(key)).map(([,values])=>({fields:values}));
-  if (target.length+creates.length>maxRows) throw new Error('总表容量不足');
+  if (eligible.length+creates.length>maxRows) throw new Error('总表容量不足');
   const reread=()=>{
     const latest=tableInfo(base,table.id);
     const page=readAllRows(base,latest,pageSize,'总表回读');
     requireSourceSnapshot(base,table.id,latest,page.rows,page.rev,'总表回读');
+    if (page.rows.some(expired)) throw new Error('总表回读发现保留范围外的记录');
     return {table:latest,rows:page.rows,seen:inspect(page.rows)};
   };
-  console.log(JSON.stringify({master_preview:model.summary,matched_existing:existing.size,planned_create:creates.length}));
+  console.log(JSON.stringify({master_preview:model.summary,matched_existing:existing.size,planned_create:creates.length,planned_delete:stale.length,planned_update:changes.length}));
   if (!apply) return;
   checkInputs();
   const liveTarget=tableInfo(base,table.id);
   if (liveTarget.rev!==table.rev || liveTarget.count!==target.length) throw new Error('总表已变更，请重新读取');
+  // Re-read only the IDs in each deletion batch immediately before mutation.
+  for (let i=0;i<stale.length;i+=200) {
+    const ids=stale.slice(i,i+200).map(row=>row.record_id);
+    const args=['--base-token',base,'--table-id',table.id,'--json',JSON.stringify({record_id_list:ids})];
+    const beforeBatch=tableInfo(base,table.id);
+    const manifest=cli(['+record-get',...args,'--format','ndjson','--output','prune.ndjson','--overwrite'],
+      {cwd:scratch,operation:'复核待删总表行'});
+    const rechecked=parseRowsFile(path.join(scratch,'prune.ndjson'));
+    const actual=new Set(rechecked.map(row=>row.record_id));
+    if (manifest.table_id!==table.id || actual.size!==ids.length || rechecked.length!==ids.length ||
+        ids.some(id=>!actual.has(id)) || !rechecked.every(expired)) throw new Error('待清理的总表记录发生变化');
+    checkInputs();
+    if ((manifest.rev!=null && Number(manifest.rev)!==beforeBatch.rev) || tableInfo(base,table.id).rev!==beforeBatch.rev) throw new Error('删除前总表版本已变化');
+    requireOk(cli(['+record-delete',...args,'--yes','--format','json'],{operation:'清理总表过期及缺日期行'}),'清理总表');
+  }
+  if (changes.length) batchWrite('update',base,table.id,changes,scratch,'总表更新');
   if (creates.length) batchWrite('create',base,table.id,creates,scratch,'总表新增');
   let verified=reread();
   if (verified.seen.size!==expected.size) throw new Error('总表业务行回读数量不符');
@@ -818,8 +857,8 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     if (verified.seen.size!==expected.size || missingLinks(verified).length) throw new Error('总表关联回读不符');
   }
   checkInputs();
-  console.log(JSON.stringify({master_verified:true,created:creates.length,verified_business_rows:verified.seen.size,
-    verified_total_rows:verified.rows.length,parent_links_written:links.length}));
+  console.log(JSON.stringify({master_verified:true,created:creates.length,verified_business_rows:verified.rows.length,verified_managed_rows:verified.seen.size,
+    verified_total_rows:verified.rows.length,deleted:stale.length,updated:changes.length,max_rows:maxRows,remaining_rows:maxRows-verified.rows.length,parent_links_written:links.length}));
 }
 
 function appendLog(entry) {
@@ -871,6 +910,7 @@ async function main() {
     run.source_rev = sourceTableBefore.rev;
     const sourceFields = fieldList(sourceBase, sourceTableId, 'source');
     const targetFields = fieldList(targetBase, targetTableId, 'target');
+    if (apply && !master && targetTableBefore.name === '招聘岗位总表') throw new Error('招聘岗位总表请使用日期筛选后的总表导入模式');
     const schema = validateSchema(sourceFields, resolvePrimary(targetBase, targetTableId, targetFields));
 
     const sourceRead = readAllRows(sourceBase, sourceTableBefore, pageSize, '源表');
@@ -897,7 +937,7 @@ async function main() {
       if (master) {
         if (targetTableBefore.name !== '招聘岗位总表') throw new Error('目标名称与招聘岗位总表不符');
         const {masterRows} = await import('./history.mjs');
-        const model = masterRows(archive.rows,sourceRead.rows);
+        const model = masterRows(archive.rows,sourceRead.rows,targetRead.rows,schema.primaryName);
         if (model.summary.history.raw_rows !== Number(requiredEnv('FEISHU_HISTORY_EXPECTED_ROWS')) ||
             model.summary.history.raw_rows === 0 || !sourceRead.rows.length ||
             model.cutoff !== requiredEnv('FEISHU_HISTORY_EXPECTED_CUTOFF')) {

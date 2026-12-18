@@ -1,9 +1,9 @@
 name: Feishu hiring sync
-run-name: ${{ inputs.operation == 'import-master' && 'Import and verify recruitment master' || 'Read-only recruitment plan' }}
+run-name: ${{ (github.event_name == 'schedule' || inputs.operation == 'import-master') && 'Import and verify recruitment master' || 'Read-only recruitment plan' }}
 
 'on':
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 19 * * *"
   workflow_dispatch:
     inputs:
       operation:
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   plan:
-    if: ${{ inputs.operation != 'import-master' && ((github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -58,7 +58,7 @@ jobs:
           history-expected-rows: ${{ vars.FEISHU_HISTORY_EXPECTED_ROWS }}
           history-expected-cutoff: ${{ vars.FEISHU_HISTORY_EXPECTED_CUTOFF }}
   import-master:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'import-master' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
+    if: ${{ (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'import-master' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     environment: feishu-master-write

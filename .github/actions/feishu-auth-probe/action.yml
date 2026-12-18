@@ -158,7 +158,12 @@ runs:
         FEISHU_HISTORY_TABLE_ID: ${{ inputs.history-table-id }}
         FEISHU_HISTORY_EXPECTED_ROWS: ${{ inputs.history-expected-rows }}
         FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ inputs.history-expected-cutoff }}
-      run: node depin-feishu-sync/sync.mjs --dry-run
+      run: |
+        if [[ "$FEISHU_HISTORY_MODE" == true || -n "$FEISHU_HISTORY_TABLE_ID" ]]; then
+          node depin-feishu-sync/sync.mjs --master-plan
+        else
+          node depin-feishu-sync/sync.mjs --dry-run
+        fi
 
     - name: Configure the target-only application for this job
       if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' && inputs.master-write == 'true' }}

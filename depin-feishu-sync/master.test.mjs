@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {masterRows} from './history.mjs';
+import {masterRows,retention} from './history.mjs';
 
 const old = {record_id:'recA',公司:'甲',岗位:'研发',工作地点:'北京 上海',招聘类型:'春招',开始时间:'2026/10/02',公告链接:'https://example.com/jobs/123',投递链接:'https://example.com/apply?id=234'};
 
@@ -24,12 +24,13 @@ test('local master entry point writes only the target, verifies source and archi
   for(const name of ['sync.mjs','history.mjs']) fs.copyFileSync(new URL(name,import.meta.url),path.join(dir,name));
   const state=path.join(dir,'state.json'), cli=path.join(dir,'mock');
   const archive=[old,{...old,record_id:'recA2'}, {...old,record_id:'recOnly',公司:'乙',岗位:'采购'}];
+  archive.push({...old,record_id:'recEarly',公司:'早期',开始时间:'2026-02-24'});
   const live=[{...old,record_id:'recS',工作地点:['北京','上海']},{...old,record_id:'recFresh',公司:'丙',岗位:'设计',公告链接:'https://example.com/jobs/500',投递链接:'',开始时间:'2026-10-15',工作地点:['北京'],父记录:[{id:'recS'}]}];
-  fs.writeFileSync(state,JSON.stringify({arch:archive,src:live,dst:[{record_id:'recBlank'}]}));
+  fs.writeFileSync(state,JSON.stringify({arch:archive,src:live,dst:[{record_id:'recBlank'},{record_id:'recOld',公司:'已过期',开始时间:'2026-02-24'}]}));
   fs.writeFileSync(cli,`#!/usr/bin/env node
 const fs=require('node:fs'),file=${JSON.stringify(state)},state=JSON.parse(fs.readFileSync(file)),a=process.argv.slice(2),op=a[1],arg=k=>a[a.indexOf(k)+1],id=arg('--table-id');
 if(fs.existsSync(file+'.cloud')){
- const write=op==='+record-batch-create'||op==='+record-batch-update';
+ const write=['+record-batch-create','+record-batch-update','+record-delete'].includes(op);
  if(arg('--as')!==(write?'bot':'user'))process.exit(91);
  if(write && (id!=='dst'||arg('--base-token')!=='dstbase'||process.env.TEST_TABLES||!process.env.LARKSUITE_CLI_CONFIG_DIR.endsWith('/feishu-master-writer/config')))process.exit(92);
 }
@@ -41,7 +42,14 @@ else if(op==='+field-list'){
  if(id==='dst')fields.push({name:'同步主键',type:'text',primary:true},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
  reply({fields,total:fields.length});
 }else if(op==='+field-search-options')reply({options:[{name:'北京'},{name:'上海'}],total:2});
-else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rows.length,table_id:id,records_count:rows.length,has_more:false}));}
+else if(op==='+record-get' && id==='dst'){
+ const ids=JSON.parse(arg('--json')).record_id_list,subset=state.dst.filter(r=>ids.includes(r.record_id));
+ fs.writeFileSync(arg('--output'),subset.map(r=>JSON.stringify(r)).join('\\n'));
+ console.log(JSON.stringify({rev:state.dst.length,table_id:id,records_count:subset.length}));
+}else if(op==='+record-delete' && id==='dst' && a.includes('--yes')){
+ const ids=JSON.parse(arg('--json')).record_id_list;state.dst=state.dst.filter(r=>!ids.includes(r.record_id));
+ fs.writeFileSync(file,JSON.stringify(state));reply({});
+}else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rows.length,table_id:id,records_count:rows.length,has_more:false}));}
 else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
  const payload=JSON.parse(fs.readFileSync(arg('--json').slice(1)));
  if(payload.create_records)for(const row of payload.create_records)state.dst.push({...row,record_id:'recT'+state.dst.length});
@@ -51,8 +59,8 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
 `,{mode:0o700});
   const run=(flag,extra={})=>spawnSync(process.execPath,['sync.mjs',flag],{cwd:dir,encoding:'utf8',env:{PATH:process.env.PATH,
     SOURCE_BASE_TOKEN:'srcbase',TARGET_BASE_TOKEN:'dstbase',SOURCE_TABLE_ID:'src',TARGET_TABLE_ID:'dst',FEISHU_HISTORY_TABLE_ID:'arch',
-    FEISHU_HISTORY_EXPECTED_ROWS:'3',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-10-02',FEISHU_SYNC_WRITE_ENABLED:'true',LARK_CLI:cli,TEST_TABLES:state,...extra}});
-  const plan=run('--master-plan');assert.equal(plan.status,0,plan.stderr);assert.equal(JSON.parse(fs.readFileSync(state)).dst.length,1);
+    FEISHU_HISTORY_EXPECTED_ROWS:'4',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-10-02',FEISHU_SYNC_WRITE_ENABLED:'true',LARK_CLI:cli,TEST_TABLES:state,...extra}});
+  const plan=run('--master-plan');assert.equal(plan.status,0,plan.stderr);assert.equal(JSON.parse(fs.readFileSync(state)).dst.length,2);
   const ref='refs/heads/cursor/feishu-history-check-dfad';
   const cloud={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',FEISHU_MASTER_REQUEST:'import-master',
     GITHUB_REPOSITORY:'10yearnowoman/super-depin',GITHUB_REF:ref,
@@ -65,13 +73,23 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   fs.writeFileSync(state+'.cloud','1');
   const applied=run('--master-apply',cloud);assert.equal(applied.status,0,applied.stderr);
   const after=JSON.parse(fs.readFileSync(state));assert.deepEqual(after.src,live);assert.deepEqual(after.arch,archive);
-  assert.equal(after.dst.length,4);assert.match(applied.stdout,/"verified_business_rows":3/);
+  assert.equal(after.dst.length,3);assert.equal(after.dst.some(r=>!r.开始时间 || r.开始时间==='2026-02-24'),false);assert.match(applied.stdout,/"remaining_rows":19997/);assert.match(applied.stdout,/"verified_business_rows":3/);
   assert.deepEqual(after.dst.find(r=>r.公司==='乙').工作地点,['北京','上海']);
   assert.deepEqual(after.dst.find(r=>r.公司==='丙').父记录,[{id:after.dst.find(r=>r.公司==='甲').record_id}]);
   fs.unlinkSync(state+'.cloud');
   const retry=run('--master-apply');assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/"created":0/);
   after.dst.find(r=>r.公司==='甲').岗位='他人修改';fs.writeFileSync(state,JSON.stringify(after));
   const conflict=run('--master-apply');assert.notEqual(conflict.status,0);assert.deepEqual(JSON.parse(fs.readFileSync(state)),after);
+  fs.writeFileSync(state+'.cloud','1');
+  const scheduled={...cloud,GITHUB_EVENT_NAME:'schedule',GITHUB_REF:'refs/heads/main',
+    GITHUB_WORKFLOW_REF:'10yearnowoman/super-depin/.github/workflows/feishu-sync.yml@refs/heads/main'};
+  const daily=run('--master-apply',scheduled);assert.equal(daily.status,0,daily.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(state)).dst.find(r=>r.公司==='甲').岗位,'研发');
+  const noDate=JSON.parse(fs.readFileSync(state));
+  noDate.src.find(r=>r.record_id==='recFresh').开始时间=null;fs.writeFileSync(state,JSON.stringify(noDate));
+  const pruned=run('--master-apply',scheduled);assert.equal(pruned.status,0,pruned.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(state)).dst.some(r=>r.公司==='丙'),false);
+  const again=run('--master-apply',scheduled);assert.equal(again.status,0,again.stderr);assert.match(again.stdout,/"created":0/);
 });
 
 test('a unique job-specific application can anchor an updated announcement but a shared portal cannot',()=>{
@@ -82,4 +100,13 @@ test('a unique job-specific application can anchor an updated announcement but a
     assert.equal(result.records[0].aliases.length,matches?1:0);
     assert.equal(result.summary.updates_within_history,matches?1:0);
   }
+});
+
+
+test('retention includes midnight in Beijing and distinguishes missing dates from malformed values',()=>{
+  assert.equal(retention('2026-02-24T15:59:59Z'),'older');
+  assert.equal(retention('2026-02-24T16:00:00Z'),'keep');
+  assert.equal(retention('2026/02/25'),'keep');
+  assert.equal(retention(null),'undated');
+  assert.equal(retention('2026-02-31'),'unrecognized');
 });
