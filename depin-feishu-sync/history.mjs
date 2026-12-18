@@ -28,11 +28,36 @@ function cell(value) {
   return String(value).trim();
 }
 
-function describe(row) {
+const optionFields = new Set(['公司行业','招聘类型','工作地点','是否免笔试','届次','学历要求']);
+
+function comparisonCell(field, raw, original) {
+  if (optionFields.has(field) && Array.isArray(raw)) {
+    const labels = raw.map(option => {
+      if (typeof option === 'string') return option;
+      return option?.text ?? option?.name ?? option?.label ?? option?.value;
+    });
+    // Excel renders these lists as space-separated labels. Keep the order and
+    // leave compound/unknown labels untouched to avoid guessing token boundaries.
+    if (labels.length && labels.every(v => typeof v === 'string' && /^\S+$/u.test(v))) return labels.join(' ');
+  }
+  if (linkFields.includes(field)) {
+    const item = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
+    const value = typeof item === 'string' ? item : item?.link ?? item?.url ?? item?.href;
+    if (typeof value === 'string') {
+      const markdown = /^\[[^\]\r\n]*\]\((https?:\/\/[^\s]+)\)$/i.exec(value.trim());
+      if (markdown) return markdown[1];
+      if (/^https?:\/\/\S+$/i.test(value.trim())) return value.trim();
+    }
+  }
+  return original.replace(/\r\n/g, '\n');
+}
+
+function describe(row, normalized) {
   const start = day(row['开始时间']);
   const values = columns.map(k => {
     if (k === '开始时间' || k === '截止日期') return day(row[k]) || cell(row[k]);
-    return cell(row[k]);
+    const original = cell(row[k]);
+    return normalized ? comparisonCell(k,row[k],original) : original;
   });
   const company = cell(row['公司']), position = cell(row['岗位']);
   const keys = [];
@@ -40,30 +65,43 @@ function describe(row) {
   // to declare that two vacancies are identical.
   if (company && position) keys.push(JSON.stringify([company,position]));
   for (const field of linkFields) {
-    const link = cell(row[field]);
+    const link = values[columns.indexOf(field)];
     if (company && /^https?:\/\//i.test(link)) keys.push(JSON.stringify([company,link]));
   }
-  return {start, keys, exact:JSON.stringify(values), populated:values.some(Boolean), identified:Boolean(company && (position || keys.length))};
+  const valueOf = field => values[columns.indexOf(field)];
+  let posting = '';
+  if (normalized && company && position && start && valueOf('招聘类型') && valueOf('工作地点')) {
+    try {
+      const url = new URL(valueOf('公告链接'));
+      // Only an item-specific announcement can support a probable update.
+      if (['http:', 'https:'].includes(url.protocol) &&
+          (/\d{3,}|[a-z0-9_-]{14,}/i.test(url.pathname) || [...url.searchParams].some(([k,v]) => /^(?:id|jobid|mid|articleid)$/i.test(k) && v.length >= 3))) {
+        posting = JSON.stringify([company,position,start,valueOf('工作地点'),valueOf('招聘类型'),valueOf('届次'),url.href]);
+      }
+    } catch { /* A text label does not identify a posting. */ }
+  }
+  return {start, keys, values, posting, exact:JSON.stringify(values), populated:values.some(Boolean), identified:Boolean(company && (position || keys.length))};
 }
 
 function index(rows) {
-  const exact = new Map(), keys = new Set();
+  const exact = new Map(), keys = new Set(), postings = new Map();
   for (const row of rows) {
     exact.set(row.exact, (exact.get(row.exact) || 0) + 1);
     for (const key of row.keys) keys.add(key);
+    if (row.posting) postings.set(row.posting,(postings.get(row.posting) || 0) + 1);
   }
-  return {exact, keys};
+  return {exact, keys, postings};
 }
 
-export function historyPlan(history, source, target) {
-  const archived = history.map(describe);
+function classify(history, source, target, normalized) {
+  const archived = history.map(row => describe(row,normalized));
   const dates = archived.map(r => r.start).filter(Boolean);
   if (!dates.length) throw new Error('历史快照缺少可解析的开始时间');
   const cutoff = dates.reduce((max, d) => d > max ? d : max);
   const historical = index(archived);
-  const incoming = source.map(describe);
+  const incoming = source.map(row => describe(row,normalized));
   const current = index(incoming);
-  const unmanaged = target.filter(row => !cell(row['源记录ID'])).map(describe);
+  const unmanaged = target.filter(row => !cell(row['源记录ID'])).map(row => describe(row,normalized));
   const existing = index(unmanaged);
   const mapped = new Set(target.map(r => r['源记录ID']).filter(Boolean));
   const candidate = (r, db) => r.keys.some(key => db.keys.has(key));
@@ -74,6 +112,7 @@ export function historyPlan(history, source, target) {
   const counts = {};
   const boundaryCounts = {};
   const selected = [];
+  const reasons = [];
   incoming.forEach((r, i) => {
     let reason;
     if (mapped.has(source[i].record_id)) reason = 'mapped';
@@ -81,13 +120,68 @@ export function historyPlan(history, source, target) {
     else if (candidate(r, existing) || existing.exact.has(r.exact)) reason = 'review_existing_target';
     else if (historical.exact.has(r.exact)) {
       reason = historical.exact.get(r.exact) === 1 && current.exact.get(r.exact) === 1 ? 'in_archive' : 'review_multiple';
-    } else if (candidate(r, historical)) reason = 'review_changed_or_similar';
+    } else if (normalized && historical.postings.get(r.posting) === 1 && current.postings.get(r.posting) === 1) {
+      reason = 'review_probable_update';
+    } else if (normalized && current.exact.get(r.exact) > 1) reason = 'review_multiple';
+    else if (candidate(r, historical)) reason = 'review_changed_or_similar';
     else if (r.start < cutoff) reason = 'review_older_unmatched';
     else reason = 'new';
+    reasons.push(reason);
     counts[reason] = (counts[reason] || 0) + 1;
     if (r.start === cutoff) boundaryCounts[reason] = (boundaryCounts[reason] || 0) + 1;
     if (reason === 'new' || reason === 'mapped') selected.push(source[i]);
   });
-  return {selected, summary:{cutoff, archive_rows:history.length, archive_boundary_rows:dates.filter(d=>d===cutoff).length,
+  return {selected, reasons, archived, incoming, summary:{cutoff, archive_rows:history.length, archive_boundary_rows:dates.filter(d=>d===cutoff).length,
     archive_missing_date:history.length-dates.length, counts, boundary_counts:boundaryCounts, unmanaged_target_checks:checks}};
+}
+
+function increment(counts, key) {
+  counts[key] = (counts[key] || 0) + 1;
+}
+
+function diffGroup() {
+  return {rows:0, unambiguous_pairs:0, ambiguous_pairs:0, fields:{}, outcomes:{}};
+}
+
+// Pick a comparison partner only for diagnostics. Never promote a row to
+// "in archive" based on distance, a shared URL or a company/position pair.
+export function historyPlan(history, source, target) {
+  const original = classify(history, source, target, false);
+  const revised = classify(history, source, target, true);
+  const byKey = new Map();
+  original.archived.forEach((r, i) => {
+    for (const key of new Set(r.keys)) {
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(i);
+    }
+  });
+  const all = diffGroup(), boundary = diffGroup();
+  const transitions = {};
+  original.incoming.forEach((row, i) => {
+    const before = original.reasons[i], after = revised.reasons[i];
+    if (!transitions[before]) transitions[before] = {};
+    increment(transitions[before], after);
+    if (before !== 'review_changed_or_similar') return;
+    const candidates = new Set(row.keys.flatMap(key => byKey.get(key) || []));
+    let best = [], distance = Infinity;
+    for (const j of candidates) {
+      const other = original.archived[j];
+      const differences = columns.filter((_, k) => other.values[k] !== row.values[k]);
+      if (differences.length < distance) {
+        best = [differences];
+        distance = differences.length;
+      } else if (differences.length === distance) best.push(differences);
+    }
+    const groups = row.start === original.summary.cutoff ? [all,boundary] : [all];
+    for (const group of groups) {
+      group.rows++;
+      increment(group.outcomes, after);
+      if (best.length === 1) {
+        group.unambiguous_pairs++;
+        for (const field of best[0]) increment(group.fields, field);
+      } else group.ambiguous_pairs++;
+    }
+  });
+  return {selected:revised.selected, summary:{...revised.summary,
+    previous_counts:original.summary.counts, transitions, similar_differences:{all,boundary}}};
 }

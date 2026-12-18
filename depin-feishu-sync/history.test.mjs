@@ -28,3 +28,28 @@ test('preserves previously mapped records and flags changed, duplicate and unman
     {row:2,business_fields_empty:false,archive:'unmatched',source:'same_business_values'},
   ]);
 });
+
+test('reconciles export formatting and reports old-rule differences without logging values', () => {
+  const old = job('a','2026-10-02','甲',{工作地点:'北京 上海',公告链接:'https://a.example/1',备注:'a\nb'});
+  const source = {...old,工作地点:[{name:'北京'},{name:'上海'}],公告链接:'[详情](https://a.example/1)',备注:'a\r\nb'};
+  const {summary} = historyPlan([old],[source],[]);
+  assert.deepEqual(summary.transitions,{review_changed_or_similar:{in_archive:1}});
+  assert.deepEqual(summary.similar_differences.boundary.fields,{工作地点:1,公告链接:1,备注:1});
+  assert.ok(!JSON.stringify(summary).includes('a.example'));
+});
+
+test('separate cities and batches and ambiguous equal-distance matches stay in review', () => {
+  const old = job('a','2026-10-02','乙',{工作地点:'北京',招聘类型:'秋招'});
+  const source = {...old,工作地点:'上海',招聘类型:'实习'};
+  const {summary,selected} = historyPlan([old,{...old,工作地点:'成都'}],[source],[]);
+  assert.equal(summary.counts.review_changed_or_similar,1);
+  assert.equal(summary.similar_differences.all.ambiguous_pairs,1);
+  assert.deepEqual(selected,[]);
+});
+
+test('unique announcement and unchanged recruitment identity flag a potential update without selecting it', () => {
+  const old = job('a','2026-10-02','甲',{工作地点:'北京',招聘类型:'秋招',公告链接:'https://example.com/jobs/81236',备注:'初稿'});
+  const result = historyPlan([old],[{...old,备注:'新版'}],[]);
+  assert.equal(result.summary.counts.review_probable_update,1);
+  assert.equal(result.selected.length,0);
+});
