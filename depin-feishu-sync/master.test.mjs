@@ -39,7 +39,9 @@ if(fs.existsSync(file+'.cloud')){
 const names=['公司','岗位','工作地点','招聘类型','开始时间','公告链接','投递链接','父记录'];
 const fields=names.map(name=>({name,id:name,type:({工作地点:'select',父记录:'link',开始时间:'datetime'})[name]||'text'}));
 const reply=data=>console.log(JSON.stringify({ok:true,data}));
-if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':pruning && id==='arch'?'招聘历史快照｜2026-09':id,rev:state[id].length,records_count:state[id].length}))});
+const lag=pruning && op==='+table-list' && fs.existsSync(file+'.stale') ? Number(fs.readFileSync(file+'.stale','utf8')) : null;
+if(lag!==null)fs.unlinkSync(file+'.stale');
+if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':pruning && id==='arch'?'招聘历史快照｜2026-09':id,rev:state[id].length,records_count:id==='arch' && lag!==null ? lag : state[id].length}))});
 else if(op==='+field-list'){
  if(id==='dst')fields.push({name:'同步主键',type:'text',primary:true},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
  reply({fields,total:fields.length});
@@ -49,8 +51,10 @@ else if(op==='+record-get' && id===writable){
  fs.writeFileSync(arg('--output'),subset.map(r=>JSON.stringify(r)).join('\\n'));
  console.log(JSON.stringify({rev:state[id].length,table_id:id,records_count:subset.length}));
 }else if(op==='+record-delete' && id===writable && a.includes('--yes')){
- const ids=JSON.parse(arg('--json')).record_id_list;state[id]=state[id].filter(r=>!ids.includes(r.record_id));
- fs.writeFileSync(file,JSON.stringify(state));reply({});
+ const ids=JSON.parse(arg('--json')).record_id_list;
+ if(pruning)fs.writeFileSync(file+'.stale',String(state[id].length));
+ state[id]=state[id].filter(r=>!ids.includes(r.record_id));
+ fs.writeFileSync(file,JSON.stringify(state));reply({record_id_list:ids});
 }else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rows.length,table_id:id,records_count:rows.length,has_more:false}));}
 else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
  const payload=JSON.parse(fs.readFileSync(arg('--json').slice(1)));

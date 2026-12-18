@@ -962,7 +962,7 @@ function requiredEnv(name) {
   return value;
 }
 
-function pruneHistory(base, id, pageSize, scratch) {
+async function pruneHistory(base, id, pageSize, scratch) {
   const name = '招聘历史快照｜2026-09';
   function info() {
     const table = tableInfo(base, id);
@@ -1003,9 +1003,24 @@ function pruneHistory(base, id, pageSize, scratch) {
         rows.length !== batch.length || batch.some(k => !checked.has(k)) ||
         rows.some(r => retention(r['开始时间']) !== remove.get(r.record_id))) throw new Error('待删历史记录发生变化');
     if (info().rev !== previous.rev) throw new Error('历史表在删除前发生变化');
-    requireOk(cli(['+record-delete',...args,'--yes','--format','json'], {operation:'删除历史记录'}),'删除历史记录');
-    const next = info();
-    if (next.count !== previous.count - batch.length) throw new Error('删除后历史表行数与预期不符');
+    const receipt = requireOk(cli(['+record-delete',...args,'--yes','--format','json'], {operation:'删除历史记录'}),'删除历史记录');
+    if (receipt?.record_id_list != null) {
+      const confirmed = new Set(Array.isArray(receipt.record_id_list) ? receipt.record_id_list : []);
+      if (confirmed.size !== batch.length || batch.some(key => !confirmed.has(key))) {
+        throw new Error('飞书返回的删除记录与申请的批次不一致，请回读历史表');
+      }
+    }
+    const expectedCount = previous.count - batch.length;
+    let next = info();
+    for (const waitMs of [1000, 2000, 4000, 8000, 15000, 30000]) {
+      if (next.count === expectedCount) break;
+      if (next.count > previous.count || next.count < expectedCount) break;
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+      next = info();
+    }
+    console.log(JSON.stringify({archive_batch_size:batch.length, before:previous.count,
+      expected:expectedCount, observed:next.count}));
+    if (next.count !== expectedCount) throw new Error('本批行数尚未核实；已停止后续删除');
     previous = next;
   }
   const after = snapshot();
@@ -1047,7 +1062,7 @@ async function main() {
       const historyId = requiredEnv('FEISHU_HISTORY_TABLE_ID');
       if (!cloudWriter || historyId === targetTableId || historyId === sourceTableId) throw new Error('历史清理目标或执行身份不符');
       scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'depin-history-'));
-      pruneHistory(targetBase, historyId, pageSize, scratch);
+      await pruneHistory(targetBase, historyId, pageSize, scratch);
       return;
     }
     const sourceTableBefore = tableInfo(sourceBase, sourceTableId);
