@@ -716,14 +716,56 @@ function verifySyncedContent(sourceIndex, sourceFields, primaryName, targetIndex
   }
 }
 
-function archiveChoices(value, allowed) {
-  if (Array.isArray(value)) return selectLabels(value);
-  const raw = String(value).trim();
-  if (allowed.has(raw)) return [raw];
-  const words = raw.split(/\s+/);
-  // Refuse if the text can denote both a compound label and separate options.
-  if (words.every(w=>allowed.has(w)) && ![...allowed].some(v=>v.includes(' ') && (' '+raw+' ').includes(' '+v+' '))) return words;
-  throw new Error('历史多选值无法无损还原，请核对选项');
+// Excel exports multi-select cells as a space-joined string. A current option
+// list alone omits retired labels and cannot distinguish every compound label.
+function archiveChoiceReader(field, options, archive, source, target) {
+  const known = new Set(options);
+  const observed = new Map();
+  function learn(labels) {
+    for (const label of labels) known.add(label);
+    const raw = labels.join(' ');
+    const previous = observed.get(raw);
+    if (previous === undefined) observed.set(raw, labels);
+    else if (previous && JSON.stringify(previous) !== JSON.stringify(labels)) observed.set(raw, null);
+  }
+  for (const rows of [source, target, archive]) {
+    for (const row of rows) {
+      const value = row[field];
+      if (!nonEmpty(value)) continue;
+      if (Array.isArray(value) || typeof value === 'object') learn(selectLabels(value));
+      else if (!/\s/u.test(String(value).trim())) known.add(String(value).trim());
+    }
+  }
+  const maxWords = Math.max(1, ...Array.from(known, label => label.split(/\s+/u).length));
+  const cache = new Map();
+  return value => {
+    if (typeof value === 'object') return selectLabels(value);
+    const raw = String(value).trim();
+    if (cache.has(raw)) return cache.get(raw);
+    const words = raw.split(/\s+/u);
+    if (words.length === 1) return [raw];
+    const match = observed.get(raw);
+    if (match) return match;
+    // Count distinct segmentations, capped at two. Rebuild only a unique one.
+    const ways = Array(words.length + 1).fill(0);
+    const next = Array(words.length);
+    ways[words.length] = 1;
+    for (let i = words.length - 1; i >= 0; i--) {
+      for (let j = i + 1; j <= Math.min(i + maxWords, words.length); j++) {
+        if (!ways[j] || !known.has(words.slice(i, j).join(' '))) continue;
+        ways[i] = Math.min(2, ways[i] + ways[j]);
+        next[i] = j;
+        if (ways[i] === 2) break;
+      }
+    }
+    if (match === null || ways[0] !== 1) {
+      throw new Error('历史字段「' + field + '」选项边界' + (ways[0] === 0 ? '缺少依据' : '有多种解释'));
+    }
+    const labels = [];
+    for (let i = 0; i < words.length; i = next[i]) labels.push(words.slice(i, next[i]).join(' '));
+    cache.set(raw, labels);
+    return labels;
+  };
 }
 
 function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs) {
@@ -740,7 +782,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
       const live = entry.source?.raw[f.name], historic = entry.archive?.raw[f.name];
       let value = nonEmpty(live) ? live : historic;
       if (!nonEmpty(value)) continue;
-      if (f.type==='select') value=nonEmpty(live) ? selectLabels(value) : archiveChoices(value,options.get(f.name));
+      if (f.type==='select') value=nonEmpty(live) ? selectLabels(value) : options.get(f.name)(value);
       if (f.type==='datetime') {
         if (!nonEmpty(live) && typeof value==='string') {
           const parts=/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(value.trim());
@@ -949,8 +991,15 @@ async function main() {
               src.count!==sourceTableBefore.count || hist.count!==archiveBefore.count) throw new Error('源表或归档发生变化，请重新核对');
         };
         scratch = fs.mkdtempSync(path.join(os.tmpdir(),'depin-master-'));
+        const sourceOptions = readSelectOptionIndex(sourceBase, sourceTableId, sourceFields);
+        const targetOptions = readSelectOptionIndex(targetBase, targetTableId, targetFields);
+        const choices = new Map();
+        for (const [field, labels] of sourceOptions) {
+          choices.set(field, archiveChoiceReader(field, [...labels, ...targetOptions.get(field)],
+            archive.rows, sourceRead.rows, targetRead.rows));
+        }
         runMaster(model,sourceFields,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
-          fullSource,readSelectOptionIndex(sourceBase,sourceTableId,sourceFields),maxRows,pageSize,scratch,snap);
+          fullSource,choices,maxRows,pageSize,scratch,snap);
         return;
       }
       const { historyPlan } = await import('./history.mjs');

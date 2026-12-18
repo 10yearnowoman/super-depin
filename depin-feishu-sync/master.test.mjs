@@ -61,6 +61,22 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
     SOURCE_BASE_TOKEN:'srcbase',TARGET_BASE_TOKEN:'dstbase',SOURCE_TABLE_ID:'src',TARGET_TABLE_ID:'dst',FEISHU_HISTORY_TABLE_ID:'arch',
     FEISHU_HISTORY_EXPECTED_ROWS:'4',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-10-02',FEISHU_SYNC_WRITE_ENABLED:'true',LARK_CLI:cli,TEST_TABLES:state,...extra}});
   const plan=run('--master-plan');assert.equal(plan.status,0,plan.stderr);assert.equal(JSON.parse(fs.readFileSync(state)).dst.length,2);
+  const originalState = fs.readFileSync(state, 'utf8');
+  const legacy = JSON.parse(originalState);
+  legacy.arch[2].工作地点 = '旧城 New Town';
+  legacy.arch[3].工作地点 = '旧城';
+  legacy.src[1].工作地点 = ['New Town', '北京'];
+  fs.writeFileSync(state, JSON.stringify(legacy));
+  const restored = run('--master-apply');
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)).dst.find(r => r.公司 === '乙').工作地点, ['旧城','New Town']);
+  legacy.src[1].工作地点 = ['New', 'Town', 'New Town'];
+  fs.writeFileSync(state, JSON.stringify(legacy));
+  const ambiguous = run('--master-apply');
+  assert.notEqual(ambiguous.status, 0);
+  assert.match(ambiguous.stderr, /工作地点.*多种解释/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)), legacy);
+  fs.writeFileSync(state, originalState);
   const ref='refs/heads/cursor/feishu-history-check-dfad';
   const cloud={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',FEISHU_MASTER_REQUEST:'import-master',
     GITHUB_REPOSITORY:'10yearnowoman/super-depin',GITHUB_REF:ref,
