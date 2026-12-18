@@ -183,5 +183,121 @@ export function historyPlan(history, source, target) {
     }
   });
   return {selected:revised.selected, summary:{...revised.summary,
-    previous_counts:original.summary.counts, transitions, similar_differences:{all,boundary}}};
+    master_preview:preview(revised,target), previous_counts:original.summary.counts, transitions, similar_differences:{all,boundary}}};
+}
+
+// A projection of the initial master table, separate from the existing write
+// planner. Each source row gets one outcome. Multiple source IDs may describe
+// one business row; arbitrarily choosing a winning ID would lose that fact.
+function groupBy(rows, keyOf) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return groups;
+}
+
+function detailUrl(value) {
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol)) return '';
+    const detail = url.hostname === 'mp.weixin.qq.com' &&
+      (/^\/s\/[\w-]+\/?$/.test(url.pathname) ||
+      (url.pathname === '/s' && ['__biz','mid','idx'].every(k => url.searchParams.get(k))));
+    if (detail || /\/(?:jobs?|posts?|notices?|articles?)\/[\w-]*\d[\w-]*\/?$/i.test(url.pathname)) return url.href;
+    return '';
+  } catch { return ''; }
+}
+
+const field = (row, name) => row.values[columns.indexOf(name)];
+function distinctSeasons(left, right) {
+  return (left === '春招' && right === '秋招') || (left === '秋招' && right === '春招');
+}
+const mutable = new Set(['截止日期','是否免笔试','备注','招聘亮点','标记','公司行业']);
+function preview(revised, targets) {
+  const {archived, incoming, reasons, summary} = revised;
+  const archiveGroups = groupBy(archived, r => r.exact);
+  const sourceGroups = groupBy(incoming, r => r.exact);
+  const archive = [...archiveGroups.values()].map(group => group[0]);
+  const sources = [...sourceGroups.values()].map(group => group[0]);
+  const announcement = r => detailUrl(field(r,'公告链接'));
+  const archiveLinks = groupBy(archive, announcement);
+  const sourceLinks = groupBy(sources, announcement);
+  const archiveKeys = new Map();
+  for (const row of archive) {
+    for (const key of new Set(row.keys)) {
+      if (!archiveKeys.has(key)) archiveKeys.set(key, []);
+      archiveKeys.get(key).push(row);
+    }
+  }
+
+  const history = {raw_rows:archived.length, business_rows:0, duplicate_surplus:0, insufficient_rows:0};
+  for (const group of archiveGroups.values()) {
+    if (!group[0].identified) history.insufficient_rows += group.length;
+    else {
+      history.business_rows++;
+      history.duplicate_surplus += group.length-1;
+    }
+  }
+
+  const sourceReasons = groupBy(incoming.map((row,i)=>({row,reason:reasons[i]})), item=>item.row.exact);
+  const outcomes = {}, reviewOutcomes = {}, pending = {}, changedFields = {}, unresolvedDifferences = {};
+  let added = 0, updated = 0;
+  for (const [exact, entries] of sourceReasons) {
+    const row = entries[0].row, before = entries[0].reason;
+    const link = announcement(row);
+    const archivePeers = link ? archiveLinks.get(link) || [] : [];
+    const exactArchive = archiveGroups.get(exact);
+    const close = [...new Set(row.keys.flatMap(key => archiveKeys.get(key) || []))];
+    let outcome;
+    if (entries.some(e=>e.reason==='mapped' || e.reason==='review_existing_target')) outcome = 'hold_existing_target';
+    else if (!row.identified) outcome = 'hold_insufficient_identity';
+    else if (exactArchive) outcome = 'already_in_history';
+    else if (!row.start) outcome = 'hold_missing_start';
+    else if (row.posting && archivePeers.length===1 && sourceLinks.get(link)?.length===1 &&
+             row.posting === archivePeers[0].posting) {
+      const old = archivePeers[0];
+      const differences = columns.filter((k,i)=>row.values[i]!==old.values[i]);
+      // Preserve archive values when the source cell is empty.
+      if (differences.every(k=>mutable.has(k))) {
+        const changes = differences.filter(k=>field(row,k));
+        for (const k of changes) increment(changedFields,k);
+        outcome = changes.length ? 'update_history_in_place' : 'preserve_history';
+        if (changes.length) updated++;
+      } else outcome = 'hold_changed_business_fields';
+    } else if (before === 'new' || (before === 'review_multiple' && !close.length && !archivePeers.length && row.start >= summary.cutoff)) {
+      outcome = archivePeers.length || sourceLinks.get(link)?.length > 1 ? 'hold_shared_announcement' : 'new';
+    } else if (row.start >= summary.cutoff && link && sourceLinks.get(link)?.length===1 && !archivePeers.length &&
+               close.length && close.every(old => announcement(old) && old.start && old.start < row.start &&
+                 field(old,'公司') === field(row,'公司') && distinctSeasons(field(old,'招聘类型'),field(row,'招聘类型')))) {
+      outcome = 'new_distinct_round';
+    } else if (before==='review_older_unmatched') outcome='hold_older_unmatched';
+    else if (archivePeers.length>1 || close.length>1 || sourceLinks.get(link)?.length>1) outcome='hold_multiple_candidates';
+    else outcome='hold_identity_or_round';
+    if (outcome.startsWith('hold_') && close.length===1) {
+      const diff = columns.filter((k,i)=>row.values[i]!==close[0].values[i]).join('、') || '无字段差异';
+      unresolvedDifferences[diff]=(unresolvedDifferences[diff] || 0)+entries.length;
+    }
+    if (outcome==='new' || outcome==='new_distinct_round') added++;
+    entries.forEach(({reason},i)=>{
+      let result = outcome;
+      if (i && !outcome.startsWith('hold_')) result = 'source_duplicate';
+      increment(outcomes,result);
+      if (reason.startsWith('review_')) {
+        if (!reviewOutcomes[reason]) reviewOutcomes[reason]={};
+        increment(reviewOutcomes[reason],result);
+      }
+      if (result.startsWith('hold_')) increment(pending,result);
+    });
+  }
+  const nonemptyTarget = targets.filter(r=>r['源记录ID'] || describe(r,true).populated).length;
+  return {history,source_rows:incoming.length,source_outcomes:outcomes,previous_review:reviewOutcomes,
+    pending,frequent_single_candidate_differences:Object.entries(unresolvedDifferences).sort((a,b)=>b[1]-a[1]).slice(0,8),
+    changed_fields:changedFields,updates_within_history:updated,new_business_rows:added,
+    projected_business_rows:history.business_rows+added,
+    target_business_rows_before:nonemptyTarget,target_other_rows_before:targets.length-nonemptyTarget,
+    initial_projection_applicable:nonemptyTarget===0};
 }

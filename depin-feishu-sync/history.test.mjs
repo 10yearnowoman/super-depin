@@ -53,3 +53,24 @@ test('unique announcement and unchanged recruitment identity flag a potential up
   assert.equal(result.summary.counts.review_probable_update,1);
   assert.equal(result.selected.length,0);
 });
+
+test('master preview reconciles the two populations and never adds an update twice', () => {
+  const base = job('a','2026-10-02','甲',{公告链接:'https://example.com/jobs/123',工作地点:'上海',招聘类型:'秋招',备注:'旧'});
+  const fresh = job('s','2026-10-03','乙');
+  const source = [{...base,备注:'新'},fresh,{...fresh,record_id:'s2'}, {公司行业:'金融'}];
+  const {summary} = historyPlan([base,{...base,record_id:'a2'},{公司行业:'金融'}],source,[]);
+  const p=summary.master_preview;
+  assert.deepEqual(p.history,{raw_rows:3,business_rows:1,duplicate_surplus:1,insufficient_rows:1});
+  assert.deepEqual(p.source_outcomes,{update_history_in_place:1,new:1,source_duplicate:1,hold_insufficient_identity:1});
+  assert.equal(p.projected_business_rows,2);
+  assert.equal(p.changed_fields['备注'],1);
+});
+
+test('a shared article, missing date, and city conflicts remain unresolved; a later documented batch may be added', () => {
+  const old=job('a','2026-10-02','甲',{公告链接:'https://example.com/jobs/321',工作地点:'北京',招聘类型:'秋招'});
+  const rows=[{...old,开始时间:'',record_id:'b'},{...old,工作地点:'上海',record_id:'c'},
+    {...old,公告链接:'https://example.com/jobs/222',招聘类型:'春招',开始时间:'2027-03-01',record_id:'d'}];
+  const p=historyPlan([old],rows,[]).summary.master_preview;
+  assert.equal(p.new_business_rows,1);
+  assert.deepEqual(p.source_outcomes,{hold_missing_start:1,hold_multiple_candidates:1,new_distinct_round:1});
+});
