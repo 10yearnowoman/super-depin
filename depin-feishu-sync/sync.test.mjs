@@ -21,14 +21,22 @@ if (!source && ['empty','removed','missing','same'].includes(scenario)) {
 if (source && scenario === 'removed') rows[0].record_id = 'rec2';
 if (source && scenario === 'missing') delete rows[0].title;
 if (source && scenario === 'date') rows[0].date = '2026-12-01 10:20:56';
-const id = source ? 'tbl1' : 'tbl2';
+const tableArg = args.findIndex(arg => arg === '--table-id');
+const archive = scenario === 'history' && tableArg >= 0 && args[tableArg+1] === 'tbl3';
+const id = source ? 'tbl1' : archive ? 'tbl3' : 'tbl2';
 const fields = [{name:'title',type:'text'}, {name:'date',type:'datetime'}];
+if (scenario === 'history') {
+  for (const name of ['公司','岗位','开始时间','公告链接','投递链接']) fields.push({name,type:'text'});
+  const old = {record_id:'old', 公司:'甲', 岗位:'测试', 开始时间:'2026/09/30'};
+  if (source || archive) rows.splice(0,rows.length,old);
+  if (source) rows.push({...old,record_id:'new',公司:'乙',开始时间:'2026/10/01'});
+}
 if (source && scenario === 'no-source-fields') fields.length = 0;
 if (source && scenario === 'reserved') fields.push({name:'同步状态',type:'text'});
 if (source && scenario === 'redaction') fields.push({name:'private-fixture',type:'text'});
 if (!source) {
   fields.push(...['key','源记录ID','同步状态'].map(name => ({name,type:'text'})));
-  fields[scenario === 'collision' ? 0 : 2].primary = true;
+  fields[scenario === 'collision' ? 0 : fields.findIndex(f=>f.name==='key')].primary = true;
   if (scenario === 'no-marker') { delete fields[2].primary; fields[2].name = '同步主键'; }
   if (scenario === 'all-false') fields[2].primary = false;
   if (scenario === 'is-primary') { delete fields[2].primary; fields[2].is_primary = true; }
@@ -70,7 +78,9 @@ if (args[0] === 'api') {
   fs.writeFileSync('records.ndjson', rows.map(r => JSON.stringify(r)).join('\\n'));
   console.log(JSON.stringify({table_id:id,rev:1,has_more:false,records_count:rows.length}));
 } else if (op === '+table-list' || op === '+field-list') {
-  console.log(JSON.stringify({ok:true,data:{fields,total,tables:[{id,rev:1,records_count:rows.length}]}}));
+  const tables = [{id,rev:1,records_count:rows.length}];
+  if (scenario === 'history' && !source && !archive) tables.push({id:'tbl3',rev:1,records_count:1});
+  console.log(JSON.stringify({ok:true,data:{fields,total,tables}}));
 } else process.exit(99);
 `;
 
@@ -82,6 +92,7 @@ function run(t, scenario, flags = [], extra = {}) {
   fs.writeFileSync(cli, fake, { mode:0o700 });
   fs.writeFileSync(trace, '');
   fs.copyFileSync(new URL('./sync.mjs', import.meta.url), path.join(cwd, 'sync.mjs'));
+  fs.copyFileSync(new URL('./history.mjs', import.meta.url), path.join(cwd, 'history.mjs'));
   const result = spawnSync(process.execPath, ['sync.mjs', ...flags], {
     cwd, encoding:'utf8', timeout:30000,
     env:{ PATH:process.env.PATH, SCENARIO:scenario, TRACE:trace, LARK_CLI:cli,
@@ -145,6 +156,15 @@ test('default mode only plans a creation', t => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /"planned_create":1/);
   assert.match(r.stdout, /writes=0/);
+});
+test('historical baseline scopes the real dry-run to one new source row', t => {
+  const r = run(t,'history',['--dry-run'],{
+    FEISHU_HISTORY_TABLE_ID:'tbl3',FEISHU_HISTORY_EXPECTED_ROWS:'1',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-09-30',
+  });
+  assert.equal(r.status,0,r.stderr);
+  assert.match(r.stdout,/"in_archive":1,"new":1/);
+  assert.match(r.stdout,/"planned_create":1/);
+  assert.match(r.stdout,/dry_run=success writes=0/);
 });
 test('identical snapshot plans no changes', t => {
   const r = run(t, 'same', ['--dry-run']);

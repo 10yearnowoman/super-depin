@@ -1,42 +1,135 @@
-name: Feishu hiring sync (read-only plan)
+name: Feishu hiring sync
+run-name: Feishu ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'sync' }} / ${{ github.ref_name }}
 
 'on':
   schedule:
-    # 03:17 Asia/Shanghai. The plan job still stays off unless
-    # FEISHU_PLAN_SCHEDULE_ENABLED is true; workflow_dispatch remains.
-    - cron: "17 19 * * *"
+    - cron: "17 19 * * *"  # 03:17 Asia/Shanghai
+  # Commission exactly once on the reviewed rollout merge, never on ordinary pushes.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/feishu-sync.yml']
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Plan without writing or reconcile the master
+        type: choice
+        required: true
+        default: plan
+        options: [plan, sync]
+      main_sha:
+        description: Reserved for the main dispatcher. Leave empty on main.
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
-concurrency:
-  group: feishu-hiring-sync
-  cancel-in-progress: false
+env:
+  FEISHU_HISTORY_EXPECTED_ROWS: "8964"
+  FEISHU_HISTORY_EXPECTED_CUTOFF: '2026-10-02'
 
 jobs:
-  plan:
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.FEISHU_PLAN_SCHEDULE_ENABLED == 'true') }}
+  dispatch:
+    if: >-
+      github.repository == '10yearnowoman/super-depin' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.event.before == '992eb46cc120e70466cbe893548c07076af514f3' && github.run_attempt == 1))
+    concurrency:
+      group: feishu-hiring-dispatch
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
     steps:
-      # These actions receive access to OAuth/cache state. A moved major-version tag could execute code that exfiltrates it; ordinary version checks and a green workflow run cannot detect that, so use the reviewed upstream commit.
-      - name: Check out repository
+      - name: Dispatch the approved main revision and wait for its verified result
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OP: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'sync' }}
+          PAUSE: ${{ vars.FEISHU_MASTER_PAUSED }}
+        run: |
+          set -euo pipefail
+          [[ "$OP" == plan || "$OP" == sync ]]
+          if [[ "$OP" == sync && "$PAUSE" == true ]]; then
+            echo '::error::Production sync is paused. Use plan for read-only diagnostics.'
+            exit 1
+          fi
+          worker='cursor/feishu-history-check-dfad'
+          root="repos/$GITHUB_REPOSITORY"
+          file="$root/contents/.github/workflows/feishu-sync.yml"
+          expected=$(gh api -X GET "$file" -f ref="$GITHUB_SHA" --jq .sha)
+          actual=$(gh api -X GET "$file" -f ref="$worker" --jq .sha)
+          [[ "$expected" =~ ^[a-f0-9]{40}$ && "$actual" == "$expected" ]] || { echo '::error::Worker definition drift'; exit 1; }
+          jq -n --arg ref "$worker" --arg op "$OP" --arg sha "$GITHUB_SHA" \
+            '{ref:$ref,inputs:{operation:$op,main_sha:$sha},return_run_details:true}' > "$RUNNER_TEMP/request.json"
+          run=$(gh api -X POST -H 'X-GitHub-Api-Version: 2022-11-28' "$root/actions/workflows/feishu-sync.yml/dispatches" \
+            --input "$RUNNER_TEMP/request.json" --jq .workflow_run_id)
+          [[ "$run" =~ ^[0-9]+$ ]] || { echo '::error::Dispatch receipt missing. Check runs before retrying.'; exit 1; }
+          echo "worker_run=$run"
+          echo "[View verified sync job]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)" >> "$GITHUB_STEP_SUMMARY"
+          for i in {1..325}; do
+            sleep 10
+            state=$(gh api "$root/actions/runs/$run" --jq '.conclusion // .status') || continue
+            case "$state" in
+              success) echo 'worker_verified=true'; exit 0 ;;
+              queued|pending|waiting|requested|in_progress) ;;
+              *) echo "::error::Check Feishu worker $run. Reconcile with plan before retrying."; exit 1 ;;
+            esac
+          done
+          echo '::error::Worker not confirmed. Do not submit a second write.'
+          exit 1
+
+  reconcile:
+    if: >-
+      github.repository == '10yearnowoman/super-depin' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/cursor/feishu-history-check-dfad' && inputs.main_sha != '' &&
+      (inputs.operation == 'plan' || inputs.operation == 'sync')
+    concurrency:
+      group: feishu-hiring-sync
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: feishu-master-write
+    steps:
+      - name: Check out main only
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: refs/heads/main
           persist-credentials: false
-
+      - name: Reject stale dispatches before opening the session
+        env:
+          EXPECTED: ${{ inputs.main_sha }}
+          OP: ${{ inputs.operation }}
+          PAUSE: ${{ vars.FEISHU_MASTER_PAUSED }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$EXPECTED" ]]
+          [[ "$OP" == plan || ( "$OP" == sync && "$PAUSE" != true ) ]]
+          echo "checked_main=$EXPECTED"
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
 
-      - name: Restore OAuth and calculate changes without writing
+      - name: Reconcile source and archive, write target and verify records
         uses: ./.github/actions/feishu-auth-probe
         with:
           probe-index: plan
+          master-write: ${{ inputs.operation == 'sync' && 'true' || 'false' }}
+          history-mode: 'true'
+          writer-app-id: ${{ inputs.operation == 'sync' && secrets.FEISHU_WRITER_APP_ID || '' }}
+          writer-app-secret: ${{ inputs.operation == 'sync' && secrets.FEISHU_WRITER_APP_SECRET || '' }}
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}
           source-table-id: ${{ secrets.SOURCE_TABLE_ID }}
           target-base-token: ${{ secrets.TARGET_BASE_TOKEN }}
           target-table-id: ${{ secrets.TARGET_TABLE_ID }}
           auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
+          history-table-id: ${{ secrets.FEISHU_HISTORY_TABLE_ID }}
+          history-expected-rows: ${{ env.FEISHU_HISTORY_EXPECTED_ROWS }}
+          history-expected-cutoff: ${{ env.FEISHU_HISTORY_EXPECTED_CUTOFF }}
+
+      - name: Report failed reconciliation
+        if: failure()
+        run: echo '::error::Check OAuth persistence and run a read-only plan before resuming. No automatic write replay.'
