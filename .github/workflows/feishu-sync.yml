@@ -4,9 +4,6 @@ run-name: ${{ inputs.operation == 'prune-history' && 'Delete old and undated Sep
 'on':
   schedule:
     - cron: "17 19 * * *"
-  push:
-    branches: ['cursor/feishu-history-check-dfad']
-    paths: ['.github/workflows/feishu-sync.yml']
   workflow_dispatch:
     inputs:
       operation:
@@ -32,7 +29,7 @@ env:
 
 jobs:
   plan:
-    if: ${{ (github.event_name == 'push' && github.event.before == '5f15c06e4252829f43957450b4cf7e1def860460' && github.ref == 'refs/heads/cursor/feishu-history-check-dfad') || (github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && inputs.operation != 'prune-history' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && inputs.operation != 'prune-history' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
