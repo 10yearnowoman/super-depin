@@ -188,8 +188,8 @@ runs:
       if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' && inputs.master-write == 'true' }}
       shell: bash
       env:
-        FEISHU_MASTER_REQUEST: daily-sync
-        FEISHU_SYNC_WRITE_ENABLED: 'true'
+        FEISHU_MASTER_REQUEST: daily-plan
+        FEISHU_SYNC_WRITE_ENABLED: 'false'
         SOURCE_BASE_TOKEN: ${{ inputs.source-base-token }}
         SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
         TARGET_BASE_TOKEN: ${{ inputs.target-base-token }}
@@ -199,8 +199,7 @@ runs:
         FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ inputs.history-expected-cutoff }}
       run: |
         set -euo pipefail
-        node depin-feishu-sync/sync.mjs --master-apply
-        FEISHU_SYNC_WRITE_ENABLED=false node depin-feishu-sync/sync.mjs --master-plan
+        node depin-feishu-sync/sync.mjs --master-plan
 
     - name: Encrypt refreshed OAuth state after the read attempt
       id: seal_auth

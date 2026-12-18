@@ -1234,6 +1234,38 @@ async function main() {
         if (['daily-plan','daily-sync'].includes(process.env.FEISHU_MASTER_REQUEST) &&
             (sourceTableBefore.name!=='秋招&春招汇总' || archiveBefore.name!=='招聘历史快照｜2026-09' ||
              schema.primaryName!=='同步主键')) throw new Error('同步表身份不符合预期');
+        if (apply || !master || process.env.GITHUB_EVENT_NAME!=='push') throw Error('只读模式无效');
+        {
+          const names=['公司','同步主键','源记录ID','同步状态','标记','标记 (1)','标记(1)','标记（1）','招聘亮点','薪资','公司名称','同步键'];
+          for(const [side,cols,rows] of [['target',targetFields,targetRead.rows],['source',sourceFields,sourceRead.rows],['archive',historyFields,archive.rows]]){
+            const stat=names.map(n=>!cols.some(f=>f.name===n)?null:rows.filter(r=>nonEmpty(r[n])).length);
+            console.log(JSON.stringify({audit:side,stat,text:names.map(n=>cols.some(f=>f.name===n&&f.type==='text')?1:0),
+              mark:cols.filter(f=>f.name.startsWith('标记')).length,unique:new Set(rows.map(r=>r['同步主键'])).size,
+              fields:cols.length,companies:rows.filter(r=>typeof r.公司==='string'&&r.公司.trim()).length}));
+          }
+          for(const writer of [true,false]){
+            const call=(op,...args)=>requireOk(runCli(['base',op,'--base-token',targetBase,'--table-id',targetTableId,...args,'--format','json'],{writer,operation:'metadata'}),'metadata');
+            try{
+              const views=call('+view-list').views;
+              const grid=views.filter(v=>v.name==='Grid');
+              console.log(JSON.stringify({audit:'views',writer,count:views.length,match:grid.length}));
+              if(grid.length===1){
+                const d=call('+view-get-visible-fields','--view-id',grid[0].id??grid[0].view_id);
+                const v=d.visible_fields?.visible_fields??d.visible_fields;
+                console.log(JSON.stringify({audit:'visible',writer,array:Array.isArray(v),len:v?.length,
+                  ids:targetFields.filter(f=>v?.includes?.(f.id??f.field_id)).length,names:targetFields.filter(f=>v?.includes?.(f.name)).length,
+                  objects:targetFields.filter(f=>v?.some?.(i=>i?.field_id===(f.id??f.field_id))).length}));
+              }
+            }catch(e){console.log(JSON.stringify({audit:'view-block',writer,code:e.apiCode||0}));}
+            if(!writer)for(const name of ['同步主键','公司']){
+              try{const f=targetFields.find(f=>f.name===name);
+                const x=call('+field-get','--field-id',f.id??f.field_id).field;
+                console.log(JSON.stringify({audit:'attributes',col:names.indexOf(name),ok:x?.type==='text'&&x.name===name,extra:Object.keys(x).filter(k=>!['id','field_id','name','type','is_primary','primary'].includes(k)&&nonEmpty(x[k])).length}));
+              }catch(e){console.log(JSON.stringify({audit:'attribute-block',code:e.apiCode||0}));}
+            }
+          }
+        }
+
         const {masterRows} = await import('./history.mjs');
         const model = masterRows(archive.rows,sourceRead.rows,targetRead.rows,schema.primaryName);
         console.log(JSON.stringify({master_snapshot:{
