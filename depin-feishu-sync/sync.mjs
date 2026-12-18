@@ -112,10 +112,12 @@ function runCli(args, options) {
   }
   if (result.status !== 0) {
     let diagnostic = '';
+    let apiCode;
     for (const output of [result.stderr, result.stdout]) {
       try {
         const problem = JSON.parse(output)?.error;
         if (Number.isSafeInteger(problem?.code) && problem.code > 0) {
+          apiCode = problem.code;
           diagnostic = ', API code ' + problem.code;
           break;
         }
@@ -123,6 +125,7 @@ function runCli(args, options) {
     }
     const error = new Error(`lark-cli ${options.operation || 'API'} 返回失败 (exit ${result.status}${diagnostic})`);
     error.safeMessage = error.message;
+    error.apiCode = apiCode;
     throw error;
   }
   try {
@@ -964,6 +967,18 @@ function requiredEnv(name) {
 
 async function pruneHistory(base, id, pageSize, scratch) {
   const name = '招聘历史快照｜2026-09';
+  async function readWithRetry(read) {
+    const delays = [1000, 2000, 4000, 8000, 16000, 30000];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return read();
+      } catch (error) {
+        if (![429, 500, 502, 503, 504].includes(error.apiCode) || attempt >= delays.length) throw error;
+        console.log(JSON.stringify({archive_read_retry:attempt + 1, api_code:error.apiCode}));
+        await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+      }
+    }
+  }
   function info() {
     const table = tableInfo(base, id);
     if (table.name !== name || !Number.isSafeInteger(table.rev)) throw new Error('历史表身份或版本不符');
@@ -975,9 +990,9 @@ async function pruneHistory(base, id, pageSize, scratch) {
     requireSourceSnapshot(base, id, table, page.rows, page.rev, name);
     return {table, rows:page.rows};
   }
-  const fields = fieldList(base, id, 'archive');
+  const fields = await readWithRetry(() => fieldList(base, id, 'archive'));
   if (!fields.some(f => f.name === '开始时间' && ['text','datetime'].includes(f.type))) throw new Error('历史表缺少开始时间列');
-  const before = snapshot();
+  const before = await readWithRetry(snapshot);
   const keep = new Set(), remove = new Map();
   const counts = {older:0, undated:0};
   for (const row of before.rows) {
@@ -996,13 +1011,13 @@ async function pruneHistory(base, id, pageSize, scratch) {
   for (let i = 0; i < ids.length; i += 200) {
     const batch = ids.slice(i, i + 200);
     const args = ['--base-token',base,'--table-id',id,'--json',JSON.stringify({record_id_list:batch})];
-    const manifest = cli(['+record-get',...args,'--format','ndjson','--output','prune.ndjson','--overwrite'], {cwd:scratch,operation:'复核历史记录'});
+    const manifest = await readWithRetry(() => cli(['+record-get',...args,'--format','ndjson','--output','prune.ndjson','--overwrite'], {cwd:scratch,operation:'复核历史记录'}));
     const rows = parseRowsFile(path.join(scratch,'prune.ndjson'));
     const checked = new Set(rows.map(r => r.record_id));
     if (manifest.table_id !== id || (manifest.rev != null && Number(manifest.rev) !== previous.rev) ||
         rows.length !== batch.length || batch.some(k => !checked.has(k)) ||
         rows.some(r => retention(r['开始时间']) !== remove.get(r.record_id))) throw new Error('待删历史记录发生变化');
-    if (info().rev !== previous.rev) throw new Error('历史表在删除前发生变化');
+    if ((await readWithRetry(info)).rev !== previous.rev) throw new Error('历史表在删除前发生变化');
     const receipt = requireOk(cli(['+record-delete',...args,'--yes','--format','json'], {operation:'删除历史记录'}),'删除历史记录');
     if (receipt?.record_id_list != null) {
       const confirmed = new Set(Array.isArray(receipt.record_id_list) ? receipt.record_id_list : []);
@@ -1011,19 +1026,19 @@ async function pruneHistory(base, id, pageSize, scratch) {
       }
     }
     const expectedCount = previous.count - batch.length;
-    let next = info();
+    let next = await readWithRetry(info);
     for (const waitMs of [1000, 2000, 4000, 8000, 15000, 30000]) {
       if (next.count === expectedCount) break;
       if (next.count > previous.count || next.count < expectedCount) break;
       await new Promise(resolve => setTimeout(resolve, waitMs));
-      next = info();
+      next = await readWithRetry(info);
     }
     console.log(JSON.stringify({archive_batch_size:batch.length, before:previous.count,
       expected:expectedCount, observed:next.count}));
     if (next.count !== expectedCount) throw new Error('本批行数尚未核实；已停止后续删除');
     previous = next;
   }
-  const after = snapshot();
+  const after = await readWithRetry(snapshot);
   if (after.rows.length !== keep.size || new Set(after.rows.map(r => r.record_id)).size !== keep.size ||
       after.rows.some(r => !keep.has(r.record_id) || retention(r['开始时间']) !== 'keep')) throw new Error('历史表最终回读不符');
   console.log(JSON.stringify({archive_verified:true, deleted:ids.length, remaining:after.rows.length}));

@@ -47,6 +47,9 @@ else if(op==='+field-list'){
  reply({fields,total:fields.length});
 }else if(op==='+field-search-options')reply({options:[{name:'北京'},{name:'上海'}],total:2});
 else if(op==='+record-get' && id===writable){
+ if(fs.existsSync(file+'.read502')){
+   fs.unlinkSync(file+'.read502');console.error(JSON.stringify({error:{code:502}}));process.exit(4);
+ }
  const ids=JSON.parse(arg('--json')).record_id_list,subset=state[id].filter(r=>ids.includes(r.record_id));
  fs.writeFileSync(arg('--output'),subset.map(r=>JSON.stringify(r)).join('\\n'));
  console.log(JSON.stringify({rev:state[id].length,table_id:id,records_count:subset.length}));
@@ -128,8 +131,10 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   fs.writeFileSync(state+'.prune','1');
   assert.notEqual(run('--prune-history',{...scheduled,FEISHU_MASTER_REQUEST:'prune-history'}).status,0);
   assert.deepEqual(JSON.parse(fs.readFileSync(state)),beforePrune);
+  fs.writeFileSync(state+'.read502','1');
   const cleanup=run('--prune-history',pruneEnv);
   assert.equal(cleanup.status,0,cleanup.stderr);
+  assert.match(cleanup.stdout, /"archive_read_retry":1,"api_code":502/);
   assert.match(cleanup.stdout,/"archive_verified":true,"deleted":2,"remaining":8964/);
   assert.deepEqual(JSON.parse(fs.readFileSync(state)),{...beforePrune,arch:kept});
   const repeated=run('--prune-history',pruneEnv);
