@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
-const master = args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
+const gridMigration = args.length===1 && args[0]==='--company-migration';
+const master = gridMigration || args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
 const apply = args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
 const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && master && apply &&
   process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
@@ -1070,6 +1071,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   if (excessive) throw new Error('超出每日新增、更新或关联数量保护阈值');
   if (apply && blocked) throw new Error('选择项缺失或字段不兼容，已在写入前停止');
   if (!apply) {
+    if (gridMigration && (blocked||creates.length||changes.length||markers.length||plannedLinks||existing.size!==target.length)) throw Error('迁移要求无待同步变更');
     if (process.env.FEISHU_MASTER_REQUEST==='daily-sync' &&
         (blocked || creates.length || changes.length || markers.length || plannedLinks)) {
       throw new Error('写后对账存在剩余变更，请重新预检');
@@ -1293,6 +1295,169 @@ async function main() {
         const synced = schema.companyIndex ? [...sourceFields, schema.targetByName.get('公司名称')] : sourceFields;
         runMaster(model,synced,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
           fullSource,choices,maxRows,pageSize,scratch,snap,targetOptions,sourceOptions);
+        if (gridMigration) {
+          let stage='guard';
+          const report=data=>console.log(JSON.stringify({migration:stage,...data}));
+          const guard=ok=>{if(!ok)throw Error('guard');};
+          try {
+            guard(!apply && schema.primaryName==='同步主键' && !schema.companyIndex && process.env.GITHUB_ACTIONS==='true' &&
+              process.env.GITHUB_REPOSITORY==='10yearnowoman/super-depin' && process.env.GITHUB_EVENT_NAME==='push' &&
+              process.env.GITHUB_REF==='refs/heads/cursor/feishu-history-check-dfad' && process.env.GITHUB_RUN_ATTEMPT==='1' &&
+              process.env.GITHUB_WORKFLOW_REF==='10yearnowoman/super-depin/.github/workflows/feishu-sync.yml@refs/heads/cursor/feishu-history-check-dfad' &&
+              process.env.FEISHU_GRID_PARENT==='680a39498f78729715df25b9e41f48e70a22f4e5' && process.env.FEISHU_MASTER_REQUEST==='daily-plan' &&
+              targetBase!==sourceBase && targetTableBefore.count===10730 && targetIndex.bySourceId.size===10681 &&
+              targetRead.rows.every(r=>typeof r.公司==='string'&&r.公司.trim()&&r.公司!==r.同步主键) &&
+              targetFields.length===21 && targetFields.every(f=>!['同步键','公司名称'].includes(f.name)));
+            checkGridKeys(targetRead.rows);
+            const original=targetIndex.byRecordId;
+            const columns=targetFields.map(f=>f.name);
+            const id=f=>f?.id??f?.field_id;
+            const field=(name,cols=targetFields)=>cols.find(f=>f.name===name);
+            const approved=['招聘亮点','标记','薪资'];
+            guard(approved.every(name=>field(name)?.type==='text'&&targetRead.rows.every(r=>!nonEmpty(r[name]))));
+            const request=(op,args,writer=false)=> {
+              guard(['+field-get','+field-update','+field-create','+field-delete','+record-batch-update'].includes(op) &&
+                    (writer === (op!=='+field-get')));
+              const response=runCli(['base',op,'--base-token',targetBase,'--table-id',targetTableId,...args,'--format','json'],
+                {writer,cwd:scratch,operation:'总表迁移'});
+              guard(response.ok===true);
+              return response.data;
+            };
+            let cursor=targetTableBefore;
+            const info=()=>{
+              const t=tableInfo(targetBase,targetTableId);
+              guard(t.name==='招聘岗位总表'&&t.id===targetTableId&&t.count===10730&&Number.isSafeInteger(t.rev));
+              return t;
+            };
+            const stable=()=>guard(info().rev===cursor.rev);
+            function plain(f){
+              guard(f?.type==='text'&&/^fld[a-zA-Z0-9_-]+$/.test(id(f)));
+              const d=request('+field-get',['--field-id',id(f)]).field;
+              const extra=Object.keys(d).filter(k=>!['id','field_id','name','type','primary','is_primary'].includes(k)&&nonEmpty(d[k]));
+              const safeKeys=['style','default_value','multiple','description','property','ui_type','is_hidden','is_index','formatter','is_unique','is_required','is_multiple','is_record_title','is_extend','is_disabled','is_system','is_deleted','data_type','options','is_readonly','read_only','is_auto_number','is_formula','is_link','is_lookup','extend','is_computed','is_locked','is_synced'];
+              const unknown=extra.filter(k=>!safeKeys.includes(k));
+              report({metadata:extra.filter(k=>safeKeys.includes(k)),unknown:unknown.length,empty_objects:extra.filter(k=>typeof d[k]==='object'&&!Object.keys(d[k]).length).length});
+              guard(id(d)===id(f)&&d.name===f.name&&d.type==='text'&&extra.every(k=>
+                (['multiple','is_multiple','is_unique','is_required','is_hidden','is_locked','is_readonly'].includes(k)&&d[k]===false)||
+                (['style','property','description','default_value'].includes(k)&&typeof d[k]==='object'&&Object.keys(d[k]).length===0)));
+            }
+            const keyField=field('同步主键');
+            stage='schema';
+            for(const f of [keyField,...approved.map(n=>field(n))])plain(f);
+            const baseNames=columns.filter(n=>n!=='同步主键'&&!approved.includes(n)&&n!=='父记录');
+            const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)||(!nonEmpty(a)&&!nonEmpty(b));
+            const links=v=>[...collectRefs(v,original)].sort();
+            function verify(r,k,display,complete){
+              const old=original.get(r.record_id);
+              guard(old&&r[k]===old.同步主键&&r[display]===(complete?old.公司:old.同步主键));
+              guard(baseNames.every(n=>same(old[n],r[n]))&&same(links(old.父记录),links(r.父记录))&&!findUnresolvedRecordIds(r.父记录,original).size);
+              guard(approved.every(n=>!nonEmpty(r[n])));
+            }
+            function full(k,display,complete){
+              stable();
+              const page=readAllRows(targetBase,cursor,pageSize,'总表迁移核验');
+              requireSourceSnapshot(targetBase,targetTableId,cursor,page.rows,page.rev,'总表迁移核验');
+              guard(buildTargetIndex(page.rows).byRecordId.size===original.size);
+              for(const r of page.rows)verify(r,k,display,complete);
+              report({full_verified:page.rows.length});
+            }
+            function fresh(){
+              const fields=fieldList(targetBase,targetTableId,'target');
+              guard(new Set(fields.map(id)).size===fields.length && new Set(fields.map(f=>f.name)).size===fields.length);
+              return fields;
+            }
+            function schemaChange(op,args){
+              stable();
+              request(op,args,true);
+              pause(3500);
+              cursor=info();
+              return fresh();
+            }
+            const rename=(f,name)=>{
+              plain(f);
+              const fs=schemaChange('+field-update',['--field-id',id(f),'--json',JSON.stringify({name,type:'text'}),'--yes']);
+              const result=field(name,fs);
+              guard(id(result)===id(f)&&!field(f.name,fs));
+              plain(result);
+              return result;
+            };
+            snap();stable();
+            stage='reserve';
+            let tmp;
+            try {
+              const cols=schemaChange('+field-create',['--json',JSON.stringify({name:'同步键',type:'text'})]);
+              tmp=field('同步键',cols);
+              guard(cols.length===22&&tmp&&!targetFields.some(f=>id(f)===id(tmp)));
+            } catch(err) {
+              if(err.apiCode!==99991672)throw err;
+              stable();
+              guard(!field('同步键',fresh()));
+              stage='reuse-verified-empty';
+              tmp=rename(field('招聘亮点'),'同步键');
+            }
+            plain(tmp);
+            report({ready:true});
+            function copy(name,displayMode) {
+              let done=0,batches=0;
+              while(done<targetRead.rows.length){
+                const batch=targetRead.rows.slice(done,done+(done?200:1)), ids=batch.map(r=>r.record_id);
+                const patches=Object.fromEntries(batch.map(r=>[r.record_id,{[name]:displayMode?r.公司:r.同步主键}]));
+                const file=path.join(scratch,'projection.json');
+                fs.writeFileSync(file,JSON.stringify({update_records:patches}),{mode:0o600,flag:'wx'});
+                stable();
+                request('+record-batch-update',['--json','@projection.json'],true);
+                fs.unlinkSync(file);
+                let after;
+                for(const wait of [200,600,1200,2500,5000,10000]){
+                  pause(wait);after=info();
+                  if(after.rev!==cursor.rev)break;
+                }
+                guard(after.rev!==cursor.rev);cursor=after;
+                const manifest=cli(['+record-get','--base-token',targetBase,'--table-id',targetTableId,'--json',JSON.stringify({record_id_list:ids}),
+                  '--format','ndjson','--output','verification.ndjson','--overwrite'],{cwd:scratch,operation:'核验迁移记录'});
+                const rows=parseRowsFile(path.join(scratch,'verification.ndjson'));
+                const found=buildTargetIndex(rows).byRecordId;
+                guard(manifest.table_id===targetTableId && (manifest.rev==null||Number(manifest.rev)===cursor.rev) &&
+                  found.size===batch.length && ids.every(i=>found.has(i)));
+                for(const r of rows)verify(r,displayMode?'同步主键':'同步键',displayMode?'公司名称':'同步主键',displayMode);
+                done+=ids.length;report({batch:++batches,verified:done});
+              }
+            }
+            stage='copy-keys';copy('同步键',false);
+            stage='confirm-keys';full('同步键','同步主键',false);
+            stage='rename-index';
+            const visible=rename(keyField,'公司名称');
+            stage='rename-key';
+            const identity=rename(tmp,'同步主键');
+            const resolved=resolvePrimary(targetBase,targetTableId,fresh());
+            guard(id(resolved.find(f=>f.primary||f.is_primary))===id(visible)&&id(field('同步主键',resolved))===id(identity));
+            stage='before-display';full('同步主键','公司名称',false);
+            stage='display';copy('公司名称',true);
+            stage='confirm-display';full('同步主键','公司名称',true);
+            stage='empty-columns';
+            let removed=0;
+            for(const name of approved){
+              if(id(field(name))===id(tmp))continue;
+              const f=field(name,fresh());
+              guard(f&&id(f)===id(field(name))&&id(f)!==id(visible)&&id(f)!==id(identity)&&targetRead.rows.every(r=>!nonEmpty(r[name])));
+              plain(f);
+              try{
+                const cols=schemaChange('+field-delete',['--field-id',id(f),'--yes']);
+                guard(!cols.some(v=>id(v)===id(f)||v.name===name));
+                removed++;
+                full('同步主键','公司名称',true);
+              }catch(err){
+                if(err.apiCode!==99991672)throw err;
+                report({permission:err.apiCode});break;
+              }
+            }
+            stage='finished';
+            const current=fresh();
+            guard(validateSchema(sourceFields,resolvePrimary(targetBase,targetTableId,current)).companyIndex);
+            report({removed,remaining_empty:approved.filter(n=>field(n,current)).length,preserved_mark:id(field('标记 (1)',current))===id(field('标记 (1)')),rows:cursor.count});
+          }catch(err){report({stopped:true,code:err.apiCode||0,line:err.stack?.match(/sync\.mjs:(\d+)/)?.[1]||null});throw Error('迁移已停止，请核对状态');}
+        }
+
         return;
       }
       const { historyPlan } = await import('./history.mjs');
