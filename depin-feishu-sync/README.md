@@ -4,13 +4,19 @@
 
 ## 首次写入招聘岗位总表
 
-1. 在飞书开放平台准备一个专门写入总表的企业自建应用。进入「权限管理」，选择应用身份的「新增记录」（`base:record:create`）、「更新记录」（`base:record:update`）和「删除记录」（`base:record:delete`）。发布包含这两项权限的版本，如企业要求则由管理员审批。
+1. 在飞书开放平台准备一个专门写入总表的企业自建应用。进入「权限管理」，选择应用身份的「新增记录」（`base:record:create`）和「更新记录」（`base:record:update`）。发布包含这两项权限的版本，如企业要求则由管理员审批。
 2. 打开「DEPIN CAREER｜招聘岗位数据库」，在「更多」中选择「添加文档应用」，添加上一步的应用并授予编辑权限。如果启用了高级权限，把可新增、可编辑的范围限定在「招聘岗位总表」。源表、归档和总表回读由原来的用户身份负责。
 3. 在 GitHub 仓库 Settings → Environments 中建立 `feishu-master-write`，部署分支限制为本次核对分支 `cursor/feishu-history-check-dfad`。在 Environment secrets 保存 `FEISHU_WRITER_APP_ID` 和 `FEISHU_WRITER_APP_SECRET`，值来自写入应用的「凭证与基础信息」。仅将密钥输入 GitHub 的 Secret 输入框。
 4. Actions → Feishu hiring sync → Run workflow，选同一分支，operation 选 `import-master`。可在同一仓库用 `gh workflow run feishu-sync.yml --ref cursor/feishu-history-check-dfad -f operation=import-master` 发起相同的手动运行。若 Environment 配置了审批，请核对分支和提交后批准。
 5. 任务读取最新源表和归档，保留暂缓项，以稳定主键分批写入，只补已确认的关联。查看日志末尾的 `master_verified: true`、`created`、`verified_business_rows` 和 `verified_total_rows`，并确认整个任务最终成功。若中途失败，先看日志，再用同一提交重跑：已核实的相同行会跳过，发现冲突会停止。
 
-`plan` 是默认只读模式。首次导入和每日任务使用同一规则：按北京时间保留开始日期从 2026-02-25 起的岗位，清理目标表里更早和无日期的记录；非空但不能解析的目标日期须复核。工作流进入默认分支后每天北京时间 03:17 运行总表同步。日志中的 remaining_rows 按程序设置的上限计算。写入身份使用 Runner 临时目录，作业结束后清理，OAuth 缓存只保存原来的读取身份。
+## 总表预检和保护
+
+- 手动选择 `plan`。工作流内统一设置 `FEISHU_HISTORY_EXPECTED_ROWS=8964`，不再读取同名旧仓库变量。归档最晚开始日来自仓库变量 `FEISHU_HISTORY_EXPECTED_CUTOFF`，本次核对为 2026-10-02。每次都会比对归档快照的实际行数与最晚日期。
+- 首次导入和定时同步都按北京时间从 2026-02-25 开始筛选新岗位。已有空行、人工行和过期行占用容量，不能靠删除它们腾空间。总表路径禁止物理删除，独立的历史归档清理不属于同步步骤。
+- 对已绑定、状态正常的岗位，确认来源消失或失去有效日期后仅标记「待确认删除」。先完成正常写入和关联复核，再标记和回读。超过 100 条或绑定行的 5% 则拦截。重新出现且原绑定一致的有效岗位可恢复正常。
+- 先核对 `master_snapshot`、`master_preview` 与 `blocked`。只读任务成功表示计算完成，`blocked=true` 时不能导入。`option_stats.column` 按代码中业务列编号，1 为公司、2 为公司行业、3 为招聘类型、4 为工作地点、7 为是否免笔试、11 为届次、12 为学历要求。缺失选项或不兼容选择值会拦截写入。无 `target_limits` 数据时需另核对平台额度，不能把程序上限当作飞书实际额度。
+- 任务合并到 main 且确认环境允许 main 后，只有将仓库变量 `FEISHU_MASTER_DAILY_ENABLED` 设为 `true` 才运行每日正式同步，计划时间为北京时间 03:17。默认关闭。读取 OAuth 和临时写入身份隔离。
 
 ## 运行顺序
 

@@ -256,6 +256,8 @@ function preview(revised, targets, onDecision) {
 
   const sourceReasons = groupBy(incoming.map((row,i)=>({row,reason:reasons[i]})), item=>item.row.exact);
   const outcomes = {}, reviewOutcomes = {}, pending = {}, changedFields = {}, unresolvedDifferences = {};
+  const pendingByRetention = {keep:0, older:0, undated:0, unrecognized:0};
+  let pendingGroupsInWindow = 0;
   let added = 0, updated = 0;
   for (const [exact, entries] of sourceReasons) {
     const row = entries[0].row, before = entries[0].reason;
@@ -311,6 +313,11 @@ function preview(revised, targets, onDecision) {
     } else if (before==='review_older_unmatched') outcome='hold_older_unmatched';
     else if (archivePeers.length>1 || close.length>1 || sourceLinks.get(link)?.length>1) outcome='hold_multiple_candidates';
     else outcome='hold_identity_or_round';
+    if (outcome.startsWith('hold_')) {
+      const statuses = entries.map(e=>retention(e.row.raw['开始时间']));
+      for (const status of statuses) pendingByRetention[status]++;
+      if (statuses.includes('keep')) pendingGroupsInWindow++;
+    }
     if (onDecision) onDecision(outcome, entries.map(e=>e.row), exactArchive?.[0] ?? updatedArchive);
     if (outcome.startsWith('hold_') && close.length===1) {
       const diff = columns.filter((k,i)=>row.values[i]!==close[0].values[i]).join('、') || '无字段差异';
@@ -330,7 +337,8 @@ function preview(revised, targets, onDecision) {
   }
   const nonemptyTarget = targets.filter(r=>r['源记录ID'] || describe(r,true).populated).length;
   return {history,source_rows:incoming.length,source_outcomes:outcomes,previous_review:reviewOutcomes,
-    pending,frequent_single_candidate_differences:Object.entries(unresolvedDifferences).sort((a,b)=>b[1]-a[1]).slice(0,8),
+    pending,pending_by_retention:pendingByRetention,pending_groups_in_window:pendingGroupsInWindow,
+    frequent_single_candidate_differences:Object.entries(unresolvedDifferences).sort((a,b)=>b[1]-a[1]).slice(0,8),
     changed_fields:changedFields,updates_within_history:updated,new_business_rows:added,
     projected_business_rows:history.business_rows+added,
     target_business_rows_before:nonemptyTarget,target_other_rows_before:targets.length-nonemptyTarget,

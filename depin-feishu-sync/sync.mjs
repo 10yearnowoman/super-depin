@@ -76,6 +76,7 @@ function cli(args, options = {}) {
     throw new Error('只读模式禁止写入');
   }
   const isMutation = ['+record-batch-create','+record-batch-update','+record-delete'].includes(args[0]);
+  if (args[0] === '+record-delete' && !pruneArchive) throw new Error('总表禁止物理删除');
   if (pruneArchive && isMutation && (args[0] !== '+record-delete' || !cloudWriter)) throw new Error('历史清理仅支持手动删除');
   if (cloudWriter && isMutation) {
     if (args[1] !== '--base-token' || args[2] !== requiredEnv('TARGET_BASE_TOKEN') ||
@@ -147,16 +148,33 @@ function requireOk(response, operation) {
   return response.data;
 }
 
-function tableInfo(baseToken, tableId) {
-  const data = requireOk(cli(['+table-list', '--base-token', baseToken, '--format', 'json'], { operation: 'table-list' }), '读取数据表列表');
-  const table = data.tables?.find(item => item.id === tableId);
-  if (!table) throw new Error(`无法在授权文件中找到配置的数据表`);
-  if (table.rev == null || table.records_count == null) throw new Error('表元数据缺失');
+function reportedLimits(table) {
   const limits = {};
   for (const key of ['row_limit','record_limit','records_limit','max_rows','max_records',
                      'max_record_count','max_records_count','row_quota','record_quota','row_capacity']) {
     if (Number.isSafeInteger(table[key]) && table[key] > 0) limits[key] = table[key];
   }
+  return limits;
+}
+
+// Some API versions provide no row entitlement. Never substitute TARGET_MAX_ROWS for a platform quota.
+function targetLimitEvidence(baseToken, tableId, listed) {
+  if (apply || Object.keys(listed).length || !/^[A-Za-z0-9_-]+$/.test(baseToken) || !/^tbl[A-Za-z0-9_-]+$/.test(tableId)) return listed;
+  try {
+    const endpoint = `/open-apis/base/v3/bases/${baseToken}/tables/${tableId}`;
+    const reply = runCli(['api','GET',endpoint,'--format','json'],{operation:'目标表容量元数据'});
+    const detail = reply?.data?.table ?? reply?.data;
+    if (reply?.ok && detail?.id === tableId) return reportedLimits(detail);
+  } catch { /* optional metadata only */ }
+  return listed;
+}
+
+function tableInfo(baseToken, tableId) {
+  const data = requireOk(cli(['+table-list', '--base-token', baseToken, '--format', 'json'], { operation: 'table-list' }), '读取数据表列表');
+  const table = data.tables?.find(item => item.id === tableId);
+  if (!table) throw new Error(`无法在授权文件中找到配置的数据表`);
+  if (table.rev == null || table.records_count == null) throw new Error('表元数据缺失');
+  const limits = reportedLimits(table);
   return { id: table.id, name: table.name, count: Number(table.records_count), rev: Number(table.rev), limits };
 }
 
@@ -808,7 +826,7 @@ function sameMasterCell(wanted, actual, field) {
   return normalize(wanted) === normalize(actual);
 }
 
-function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs,targetOptions) {
+function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs,targetOptions,sourceOptions) {
   const expected = new Map(), aliases = new Map();
   for (const entry of model.records) {
     const values = {[primary]:entry.key, 同步状态:entry.source ? '正常' : '历史归档'};
@@ -877,8 +895,13 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
         patch[f.name]=values[f.name] ?? null;
       }
       if (hasConflict) conflictingRows++;
+      if (collect && row['同步状态']==='待确认删除' && values['同步状态']==='正常' &&
+          row['源记录ID'] && row['源记录ID']===values['源记录ID']) {
+        patch['同步状态']='正常';
+        restored++;
+      }
       if (Object.keys(patch).length) changes.push({recordId:row.record_id,fields:patch});
-      if ((row['源记录ID']||'')!==(values['源记录ID']||'') || row['同步状态']!==values['同步状态']) throw new Error('总表来源标识不符');
+      if ((row['源记录ID']||'')!==(values['源记录ID']||'') || (patch['同步状态'] ?? row['同步状态'])!==values['同步状态']) throw new Error('总表来源标识不符');
       seen.set(key,row);
     }
     if (conflictingRows) {
@@ -888,27 +911,74 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     }
     return seen;
   }
-  function expired(row) {
-    const status=retention(row['开始时间']);
-    if (status==='unrecognized') throw new Error('总表开始时间格式无法识别，已保留该行');
-    if (status!=='keep') return true;
-    const mapped=fullSource.byId.get(row['源记录ID']);
-    if (!mapped) return false;
-    const current=retention(mapped['开始时间']);
-    return current==='older' || current==='undated';
+  // The retention window filters incoming jobs only. Never free capacity by
+  // removing target rows. Only a known binding to a source ID can be marked.
+  const markers = [];
+  const protectedKeys = new Set();
+  const targetKeys = new Set();
+  let bound = 0, restored = 0;
+  for (const row of target) {
+    const key = row[primary], id = row['源记录ID'];
+    if (!key) continue; // unowned and blank rows are preserved
+    if (targetKeys.has(key)) throw new Error('总表存在重复的同步主键');
+    targetKeys.add(key);
+    if (!id || typeof id !== 'string' || typeof key !== 'string' ||
+        (key !== 'source:'+id && !key.startsWith('archive:')) ||
+        !['正常','待确认删除'].includes(row['同步状态'])) continue;
+    bound++;
+    const live = fullSource.byId.get(id);
+    const status = live ? retention(live['开始时间']) : 'absent';
+    if (status === 'unrecognized') throw new Error('绑定源记录日期无法识别，保留原值');
+    if (status === 'keep') continue;
+    if (expected.get(key)?.['源记录ID'] || aliases.has(id)) throw new Error('待确认记录的映射不一致');
+    protectedKeys.add(key);
+    if (row['同步状态'] === '正常') {
+      markers.push({recordId:row.record_id,fields:{同步状态:'待确认删除'}});
+    }
   }
-  const stale=target.filter(expired);
-  const eligible=target.filter(row=>!expired(row));
-  const existing=inspect(eligible,true);
+  // An archived job may still be projected after its linked source disappears.
+  // Preserve its existing identity and payload rather than importing it again.
+  for (const key of protectedKeys) expected.delete(key);
+  const existing=inspect(target,true);
   const creates=[...expected].filter(([key])=>!existing.has(key)).map(([,values])=>({fields:values}));
-  if (eligible.length+creates.length>maxRows) throw new Error('总表容量不足');
+  if (target.length+creates.length>maxRows) throw new Error('总表容量不足');
   const reread=()=>{
     const latest=tableInfo(base,table.id);
     const page=readAllRows(base,latest,pageSize,'总表回读');
     requireSourceSnapshot(base,table.id,latest,page.rows,page.rev,'总表回读');
-    if (page.rows.some(expired)) throw new Error('总表回读发现保留范围外的记录');
+    const actual = new Set(page.rows.map(row=>row.record_id));
+    if (page.rows.length !== target.length + creates.length || target.some(r=>!actual.has(r.record_id))) {
+      throw new Error('总表行数或已有记录发生变化');
+    }
+    buildTargetIndex(page.rows);
     return {table:latest,rows:page.rows,seen:inspect(page.rows)};
   };
+  // Report predefined column numbers only. Do not emit option or record values.
+  let missingCells=0, invalidChoices=0;
+  for (const field of fields.filter(f=>f.type==='select')) {
+    const known = targetOptions.get(field.name);
+    const knownSource = sourceOptions.get(field.name);
+    const labels = new Set();
+    let firstBatch = 0, firstBatchCells = 0, cells = 0, duplicates = 0, tooMany = 0;
+    for (const [i,op] of [...creates,...changes].entries()) {
+      const values = op.fields[field.name];
+      if (!values) continue;
+      if (new Set(values).size !== values.length) duplicates++;
+      if (field.multiple===false && values.length>1) tooMany++;
+      const missing = values.filter(value=>!known.has(value));
+      if (!missing.length) continue;
+      cells++;
+      if (i<200 && i<creates.length) firstBatchCells++;
+      if (!firstBatch && i<creates.length) firstBatch=Math.floor(i/200)+1;
+      for (const label of missing) labels.add(label);
+    }
+    missingCells += cells;
+    invalidChoices += tooMany + duplicates;
+    console.log(JSON.stringify({option_stats:{column:businessColumns.indexOf(field.name)+1,
+      multiple:typeof field.multiple==='boolean'?field.multiple:null,known:known.size,
+      missing:labels.size,absent_from_both:[...labels].filter(x=>!knownSource.has(x)).length,cells,first_create_batch:firstBatch,first_batch_cells:firstBatchCells,
+      repeated_cells:duplicates,too_many:tooMany}}));
+  }
   // Inspect the next create batch in memory. Do not log raw labels, URLs or row identifiers.
   const batch = creates.slice(0,200);
   const optionGaps = new Set();
@@ -936,26 +1006,35 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     bytes:Buffer.byteLength(JSON.stringify({create_records:batch.map(row=>row.fields)})),
     non_string_text:nonStringText,max_text_length:maxTextLength,max_choices:maxChoices,
     missing_options:optionGaps.size,unknown_select_cells:unknownSelectCells}}));
-  console.log(JSON.stringify({master_preview:model.summary,matched_existing:existing.size,planned_create:creates.length,planned_delete:stale.length,planned_update:changes.length}));
-  if (!apply) return;
+  const linkIds = new Set([...existing.values()].map(row=>row.record_id));
+  let plannedLinks = 0;
+  for (const [key, parentKeys] of parents) {
+    if (!expected.has(key)) continue;
+    const raw = existing.get(key)?.['父记录'];
+    if (!nonEmpty(raw)) {
+      if (parentKeys.length) plannedLinks++;
+      continue;
+    }
+    const wanted = parentKeys.map(k=>existing.get(k)?.record_id).sort();
+    const actual = [...collectRefs(raw, linkIds)].sort();
+    if (!actual.length || findUnresolvedRecordIds(raw,linkIds).size ||
+        JSON.stringify(actual)!==JSON.stringify(wanted)) throw new Error('已有父记录关联发生冲突');
+  }
+  const unsafeMarkers = markers.length>100 || markers.length>bound*0.05;
+  const blocked = unsafeMarkers || missingCells>0 || invalidChoices>0 || nonStringText>0;
+  // masterRows classifies without a target; its placeholder target counts are not live metrics.
+  const {target_business_rows_before, target_other_rows_before, initial_projection_applicable, ...summary} = model.summary;
+  console.log(JSON.stringify({master_preview:summary,matched_existing:existing.size,
+    planned_create:creates.length,planned_delete:0,planned_update:changes.length,
+    planned_deletion_markers:markers.length,planned_restores:restored,planned_links:plannedLinks,
+    projected_rows:target.length+creates.length,unmatched_existing:target.length-existing.size,
+    bound_source_rows:bound,missing_option_cells:missingCells,invalid_choices:invalidChoices,blocked}));
+  if (unsafeMarkers) throw new Error('待确认删除数量超过保护阈值，未写入');
+  if (apply && blocked) throw new Error('选择项缺失或字段不兼容，已在写入前停止');
+  if (!apply) { console.log('master_plan=success writes=0'); return; }
   checkInputs();
   const liveTarget=tableInfo(base,table.id);
   if (liveTarget.rev!==table.rev || liveTarget.count!==target.length) throw new Error('总表已变更，请重新读取');
-  // Re-read only the IDs in each deletion batch immediately before mutation.
-  for (let i=0;i<stale.length;i+=200) {
-    const ids=stale.slice(i,i+200).map(row=>row.record_id);
-    const args=['--base-token',base,'--table-id',table.id,'--json',JSON.stringify({record_id_list:ids})];
-    const beforeBatch=tableInfo(base,table.id);
-    const manifest=cli(['+record-get',...args,'--format','ndjson','--output','prune.ndjson','--overwrite'],
-      {cwd:scratch,operation:'复核待删总表行'});
-    const rechecked=parseRowsFile(path.join(scratch,'prune.ndjson'));
-    const actual=new Set(rechecked.map(row=>row.record_id));
-    if (manifest.table_id!==table.id || actual.size!==ids.length || rechecked.length!==ids.length ||
-        ids.some(id=>!actual.has(id)) || !rechecked.every(expired)) throw new Error('待清理的总表记录发生变化');
-    checkInputs();
-    if ((manifest.rev!=null && Number(manifest.rev)!==beforeBatch.rev) || tableInfo(base,table.id).rev!==beforeBatch.rev) throw new Error('删除前总表版本已变化');
-    requireOk(cli(['+record-delete',...args,'--yes','--format','json'],{operation:'清理总表过期及缺日期行'}),'清理总表');
-  }
   if (changes.length) batchWrite('update',base,table.id,changes,scratch,'总表更新');
   if (creates.length) batchWrite('create',base,table.id,creates,scratch,'总表新增');
   let verified=reread();
@@ -982,8 +1061,24 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     if (verified.seen.size!==expected.size || missingLinks(verified).length) throw new Error('总表关联回读不符');
   }
   checkInputs();
-  console.log(JSON.stringify({master_verified:true,created:creates.length,verified_business_rows:verified.rows.length,verified_managed_rows:verified.seen.size,
-    verified_total_rows:verified.rows.length,deleted:stale.length,updated:changes.length,max_rows:maxRows,remaining_rows:maxRows-verified.rows.length,parent_links_written:links.length}));
+  // Mark last, after verifying regular writes and all parent links.
+  if (markers.length) {
+    const byId = new Map(verified.rows.map(row=>[row.record_id,row]));
+    const original = new Map(target.map(row=>[row.record_id,row]));
+    for (const {recordId} of markers) {
+      const actual = byId.get(recordId), before = original.get(recordId);
+      if (!actual || [primary,'源记录ID','同步状态'].some(k=>actual[k]!==before[k])) throw new Error('待确认行发生变化');
+    }
+    if (tableInfo(base,table.id).rev!==verified.table.rev) throw new Error('总表标记前发生变化');
+    batchWrite('update',base,table.id,markers,scratch,'总表待确认删除标记');
+    verified=reread();
+    const after = new Map(verified.rows.map(row=>[row.record_id,row]));
+    if (markers.some(m=>after.get(m.recordId)?.['同步状态']!=='待确认删除') ||
+        verified.seen.size!==expected.size || missingLinks(verified).length) throw new Error('总表状态标记回读不符');
+    checkInputs();
+  }
+  console.log(JSON.stringify({master_verified:true,created:creates.length,verified_business_rows:verified.seen.size,verified_managed_rows:verified.seen.size,
+    verified_total_rows:verified.rows.length,deleted:0,deletion_marked:markers.length,updated:changes.length,max_rows:maxRows,remaining_rows:maxRows-verified.rows.length,parent_links_written:links.length}));
 }
 
 function appendLog(entry) {
@@ -1155,7 +1250,7 @@ async function main() {
           source_name_ok:sourceTableBefore.name==='秋招&春招汇总',
           archive_name_ok:archiveBefore.name==='招聘历史快照｜2026-09',
           target_name_ok:targetTableBefore.name==='招聘岗位总表',
-          target_limits:targetTableBefore.limits
+          target_limits:targetLimitEvidence(targetBase,targetTableId,targetTableBefore.limits)
         }}));
         if (model.summary.history.raw_rows !== Number(requiredEnv('FEISHU_HISTORY_EXPECTED_ROWS')) ||
             model.summary.history.raw_rows === 0 || !sourceRead.rows.length ||
@@ -1176,7 +1271,7 @@ async function main() {
             archive.rows, sourceRead.rows, targetRead.rows));
         }
         runMaster(model,sourceFields,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
-          fullSource,choices,maxRows,pageSize,scratch,snap,targetOptions);
+          fullSource,choices,maxRows,pageSize,scratch,snap,targetOptions,sourceOptions);
         return;
       }
       const { historyPlan } = await import('./history.mjs');

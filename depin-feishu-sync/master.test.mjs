@@ -45,7 +45,7 @@ if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='d
 else if(op==='+field-list'){
  if(id==='dst')fields.push({name:'同步主键',type:'text',primary:true},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
  reply({fields,total:fields.length});
-}else if(op==='+field-search-options')reply({options:[{name:'北京'},{name:'上海'}],total:2});
+}else if(op==='+field-search-options'){const options=['北京','上海','旧城','New Town','春招'].filter(v=>!(id==='dst' && v==='上海' && fs.existsSync(file+'.gap'))).map(name=>({name}));reply({options,total:options.length});}
 else if(op==='+record-get' && id===writable){
  if(fs.existsSync(file+'.read502')){
    fs.unlinkSync(file+'.read502');console.error(JSON.stringify({error:{code:502}}));process.exit(4);
@@ -71,6 +71,23 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
     FEISHU_HISTORY_EXPECTED_ROWS:'4',FEISHU_HISTORY_EXPECTED_CUTOFF:'2026-10-02',FEISHU_SYNC_WRITE_ENABLED:'true',LARK_CLI:cli,TEST_TABLES:state,...extra}});
   const plan=run('--master-plan');assert.equal(plan.status,0,plan.stderr);assert.equal(JSON.parse(fs.readFileSync(state)).dst.length,2);
   const originalState = fs.readFileSync(state, 'utf8');
+  assert.match(plan.stdout,/"planned_delete":0/);
+  assert.match(plan.stdout,/"projected_rows":5/);
+  const full = run('--master-apply',{TARGET_MAX_ROWS:'4'});
+  assert.notEqual(full.status,0);
+  assert.match(full.stderr,/容量不足/);
+  assert.equal(fs.readFileSync(state,'utf8'),originalState);
+  fs.writeFileSync(state+'.gap','1');
+  const dryGap = run('--master-plan');
+  assert.equal(dryGap.status,0,dryGap.stderr);
+  assert.match(dryGap.stdout,/"blocked":true/);
+  assert.match(dryGap.stdout,/"missing_options":1/);
+  assert.doesNotMatch(dryGap.stdout,/上海/);
+  const missingOption = run('--master-apply');
+  assert.notEqual(missingOption.status,0);
+  assert.match(missingOption.stderr,/选择项缺失/);
+  assert.equal(fs.readFileSync(state,'utf8'),originalState);
+  fs.unlinkSync(state+'.gap');
   const legacy = JSON.parse(originalState);
   legacy.arch[2].工作地点 = '旧城 New Town';
   legacy.arch[3].工作地点 = '旧城';
@@ -98,7 +115,7 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   fs.writeFileSync(state+'.cloud','1');
   const applied=run('--master-apply',cloud);assert.equal(applied.status,0,applied.stderr);
   const after=JSON.parse(fs.readFileSync(state));assert.deepEqual(after.src,live);assert.deepEqual(after.arch,archive);
-  assert.equal(after.dst.length,3);assert.equal(after.dst.some(r=>!r.开始时间 || r.开始时间==='2026-02-24'),false);assert.match(applied.stdout,/"remaining_rows":19997/);assert.match(applied.stdout,/"verified_business_rows":3/);
+  assert.equal(after.dst.length,5);assert.deepEqual(after.dst.slice(0,2),JSON.parse(originalState).dst);assert.match(applied.stdout,/"remaining_rows":19995/);assert.match(applied.stdout,/"verified_business_rows":3/);
   assert.deepEqual(after.dst.find(r=>r.公司==='乙').工作地点,['北京','上海']);
   assert.deepEqual(after.dst.find(r=>r.公司==='丙').父记录,[{id:after.dst.find(r=>r.公司==='甲').record_id}]);
   fs.unlinkSync(state+'.cloud');
@@ -119,9 +136,36 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   assert.equal(JSON.parse(fs.readFileSync(state)).dst.find(r=>r.公司==='甲').岗位,'研发');
   const noDate=JSON.parse(fs.readFileSync(state));
   noDate.src.find(r=>r.record_id==='recFresh').开始时间=null;fs.writeFileSync(state,JSON.stringify(noDate));
-  const pruned=run('--master-apply',scheduled);assert.equal(pruned.status,0,pruned.stderr);
-  assert.equal(JSON.parse(fs.readFileSync(state)).dst.some(r=>r.公司==='丙'),false);
-  const again=run('--master-apply',scheduled);assert.equal(again.status,0,again.stderr);assert.match(again.stdout,/"created":0/);
+  const unsafe=run('--master-apply',scheduled);
+  assert.notEqual(unsafe.status,0);
+  assert.match(unsafe.stderr,/保护阈值/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),noDate);
+  // A 1-in-20 disappearance is within the guard. Verify status-only, repeat and restoration.
+  const previous=JSON.parse(JSON.stringify(noDate));
+  previous.src=live;
+  for(let i=0;i<18;i++){
+    previous.src.push({...live[1],公司:'补充'+i,record_id:'recExtra'+i,公告链接:'https://example.org/jobs/'+(2000+i)});
+  }
+  fs.writeFileSync(state,JSON.stringify(previous));
+  const seeded=run('--master-apply',scheduled);
+  assert.equal(seeded.status,0,seeded.stderr);
+  const populated=JSON.parse(fs.readFileSync(state));
+  const missing=JSON.parse(JSON.stringify(populated));
+  missing.src=missing.src.filter(row=>row.record_id!=='recFresh');
+  fs.writeFileSync(state,JSON.stringify(missing));
+  const marked=run('--master-apply',scheduled);
+  assert.equal(marked.status,0,marked.stderr);
+  assert.match(marked.stdout,/"deleted":0,"deletion_marked":1/);
+  const saved=JSON.parse(fs.readFileSync(state));
+  const expectedRows=missing.dst.map(r=>r.源记录ID==='recFresh'?{...r,同步状态:'待确认删除'}:r);
+  assert.deepEqual(saved.dst,expectedRows);
+  const again=run('--master-apply',scheduled);
+  assert.equal(again.status,0,again.stderr);assert.match(again.stdout,/"deletion_marked":0/);
+  saved.src=populated.src;
+  fs.writeFileSync(state,JSON.stringify(saved));
+  const back=run('--master-apply',scheduled);
+  assert.equal(back.status,0,back.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),populated);
   const beforePrune=JSON.parse(fs.readFileSync(state));
   const kept=Array.from({length:8964},(_,i)=>({record_id:'keep'+i,开始时间:'2026-02-25'}));
   beforePrune.arch=[...kept,{record_id:'old',开始时间:'2026-02-24'},{record_id:'missing'}];
