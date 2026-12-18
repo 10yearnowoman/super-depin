@@ -152,7 +152,12 @@ function tableInfo(baseToken, tableId) {
   const table = data.tables?.find(item => item.id === tableId);
   if (!table) throw new Error(`无法在授权文件中找到配置的数据表`);
   if (table.rev == null || table.records_count == null) throw new Error('表元数据缺失');
-  return { id: table.id, name: table.name, count: Number(table.records_count), rev: Number(table.rev) };
+  const limits = {};
+  for (const key of ['row_limit','record_limit','records_limit','max_rows','max_records',
+                     'max_record_count','max_records_count','row_quota','record_quota','row_capacity']) {
+    if (Number.isSafeInteger(table[key]) && table[key] > 0) limits[key] = table[key];
+  }
+  return { id: table.id, name: table.name, count: Number(table.records_count), rev: Number(table.rev), limits };
 }
 
 function fieldList(baseToken, tableId, side) {
@@ -803,7 +808,7 @@ function sameMasterCell(wanted, actual, field) {
   return normalize(wanted) === normalize(actual);
 }
 
-function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs) {
+function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs,targetOptions) {
   const expected = new Map(), aliases = new Map();
   for (const entry of model.records) {
     const values = {[primary]:entry.key, 同步状态:entry.source ? '正常' : '历史归档'};
@@ -904,6 +909,33 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     if (page.rows.some(expired)) throw new Error('总表回读发现保留范围外的记录');
     return {table:latest,rows:page.rows,seen:inspect(page.rows)};
   };
+  // Inspect the next create batch in memory. Do not log raw labels, URLs or row identifiers.
+  const batch = creates.slice(0,200);
+  const optionGaps = new Set();
+  let nonStringText = 0, unknownSelectCells = 0, maxTextLength = 0, maxChoices = 0;
+  for (const {fields:values} of batch) {
+    for (const field of fields) {
+      const value = values[field.name];
+      if (value == null) continue;
+      if (field.type === 'text') {
+        if (typeof value !== 'string') nonStringText++;
+        else maxTextLength = Math.max(maxTextLength, value.length);
+      }
+      if (field.type === 'select') {
+        maxChoices = Math.max(maxChoices, value.length);
+        const missing = value.filter(label=>!targetOptions.get(field.name)?.has(label));
+        if (missing.length) unknownSelectCells++;
+        for (const label of missing) optionGaps.add(JSON.stringify([field.name,label]));
+      }
+    }
+  }
+  checkInputs();
+  const currentTarget = tableInfo(base, table.id);
+  if (currentTarget.count!==target.length || currentTarget.rev!==table.rev) throw new Error('总表在预检期间发生变化');
+  console.log(JSON.stringify({next_batch:{rows:batch.length,
+    bytes:Buffer.byteLength(JSON.stringify({create_records:batch.map(row=>row.fields)})),
+    non_string_text:nonStringText,max_text_length:maxTextLength,max_choices:maxChoices,
+    missing_options:optionGaps.size,unknown_select_cells:unknownSelectCells}}));
   console.log(JSON.stringify({master_preview:model.summary,matched_existing:existing.size,planned_create:creates.length,planned_delete:stale.length,planned_update:changes.length}));
   if (!apply) return;
   checkInputs();
@@ -1117,6 +1149,14 @@ async function main() {
         if (targetTableBefore.name !== '招聘岗位总表') throw new Error('目标名称与招聘岗位总表不符');
         const {masterRows} = await import('./history.mjs');
         const model = masterRows(archive.rows,sourceRead.rows,targetRead.rows,schema.primaryName);
+        console.log(JSON.stringify({master_snapshot:{
+          source_rows:sourceRead.rows.length, target_rows:targetRead.rows.length,
+          archive_rows:archive.rows.length, archive_latest:model.cutoff,
+          source_name_ok:sourceTableBefore.name==='秋招&春招汇总',
+          archive_name_ok:archiveBefore.name==='招聘历史快照｜2026-09',
+          target_name_ok:targetTableBefore.name==='招聘岗位总表',
+          target_limits:targetTableBefore.limits
+        }}));
         if (model.summary.history.raw_rows !== Number(requiredEnv('FEISHU_HISTORY_EXPECTED_ROWS')) ||
             model.summary.history.raw_rows === 0 || !sourceRead.rows.length ||
             model.cutoff !== requiredEnv('FEISHU_HISTORY_EXPECTED_CUTOFF')) {
@@ -1136,7 +1176,7 @@ async function main() {
             archive.rows, sourceRead.rows, targetRead.rows));
         }
         runMaster(model,sourceFields,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
-          fullSource,choices,maxRows,pageSize,scratch,snap);
+          fullSource,choices,maxRows,pageSize,scratch,snap,targetOptions);
         return;
       }
       const { historyPlan } = await import('./history.mjs');

@@ -4,6 +4,9 @@ run-name: ${{ inputs.operation == 'prune-history' && 'Delete old and undated Sep
 'on':
   schedule:
     - cron: "17 19 * * *"
+  push:
+    branches: ['cursor/feishu-history-check-dfad']
+    paths: ['.github/workflows/feishu-sync.yml']
   workflow_dispatch:
     inputs:
       operation:
@@ -23,9 +26,13 @@ concurrency:
   group: feishu-hiring-sync
   cancel-in-progress: false
 
+# Verified after the one-off archive cleanup. Keep plan and import on the same snapshot.
+env:
+  FEISHU_HISTORY_EXPECTED_ROWS: "8964"
+
 jobs:
   plan:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && inputs.operation != 'prune-history' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
+    if: ${{ (github.event_name == 'push' && github.event.before == 'b7f407f9dafa44aff98830e5f9ea84be7b9e4941' && github.ref == 'refs/heads/cursor/feishu-history-check-dfad') || (github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && inputs.operation != 'prune-history' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -45,7 +52,6 @@ jobs:
         env:
           FEISHU_HISTORY_MODE: ${{ vars.FEISHU_HISTORY_MODE }}
           FEISHU_HISTORY_TABLE_ID: ${{ secrets.FEISHU_HISTORY_TABLE_ID }}
-          FEISHU_HISTORY_EXPECTED_ROWS: ${{ vars.FEISHU_HISTORY_EXPECTED_ROWS }}
           FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ vars.FEISHU_HISTORY_EXPECTED_CUTOFF }}
         with:
           probe-index: plan
@@ -56,10 +62,10 @@ jobs:
           auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
           history-mode: ${{ vars.FEISHU_HISTORY_MODE }}
           history-table-id: ${{ secrets.FEISHU_HISTORY_TABLE_ID }}
-          history-expected-rows: ${{ vars.FEISHU_HISTORY_EXPECTED_ROWS }}
+          history-expected-rows: ${{ env.FEISHU_HISTORY_EXPECTED_ROWS }}
           history-expected-cutoff: ${{ vars.FEISHU_HISTORY_EXPECTED_CUTOFF }}
   import-master:
-    if: ${{ (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'import-master' || inputs.operation == 'prune-history') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
+    if: ${{ (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.FEISHU_MASTER_DAILY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'import-master' || inputs.operation == 'prune-history') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     environment: feishu-master-write
@@ -88,5 +94,5 @@ jobs:
           target-table-id: ${{ secrets.TARGET_TABLE_ID }}
           auth-state-key: ${{ secrets.LARK_AUTH_STATE_KEY_V2 }}
           history-table-id: ${{ secrets.FEISHU_HISTORY_TABLE_ID }}
-          history-expected-rows: ${{ vars.FEISHU_HISTORY_EXPECTED_ROWS }}
+          history-expected-rows: ${{ env.FEISHU_HISTORY_EXPECTED_ROWS }}
           history-expected-cutoff: ${{ vars.FEISHU_HISTORY_EXPECTED_CUTOFF }}
