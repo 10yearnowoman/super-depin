@@ -94,8 +94,15 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   assert.deepEqual(after.dst.find(r=>r.公司==='丙').父记录,[{id:after.dst.find(r=>r.公司==='甲').record_id}]);
   fs.unlinkSync(state+'.cloud');
   const retry=run('--master-apply');assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/"created":0/);
+  const targetOnly = after.dst.find(r => r.公司 === '乙');
+  targetOnly.公告链接 = '[' + old.公告链接 + '](' + old.公告链接 + ')';
+  fs.writeFileSync(state,JSON.stringify(after));
+  const renderedLink = run('--master-apply');
+  assert.equal(renderedLink.status, 0, renderedLink.stderr);
   after.dst.find(r=>r.公司==='甲').岗位='他人修改';fs.writeFileSync(state,JSON.stringify(after));
   const conflict=run('--master-apply');assert.notEqual(conflict.status,0);assert.deepEqual(JSON.parse(fs.readFileSync(state)),after);
+  assert.match(conflict.stdout, /"conflicting_rows":1/);
+  assert.doesNotMatch(conflict.stdout, /他人修改/);
   fs.writeFileSync(state+'.cloud','1');
   const scheduled={...cloud,GITHUB_EVENT_NAME:'schedule',GITHUB_REF:'refs/heads/main',
     GITHUB_WORKFLOW_REF:'10yearnowoman/super-depin/.github/workflows/feishu-sync.yml@refs/heads/main'};

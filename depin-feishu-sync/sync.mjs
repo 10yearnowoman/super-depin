@@ -108,7 +108,17 @@ function runCli(args, options) {
     throw error;
   }
   if (result.status !== 0) {
-    const error = new Error(`lark-cli ${options.operation || 'API'} 返回失败 (exit ${result.status})`);
+    let diagnostic = '';
+    for (const output of [result.stderr, result.stdout]) {
+      try {
+        const problem = JSON.parse(output)?.error;
+        if (Number.isSafeInteger(problem?.code) && problem.code > 0) {
+          diagnostic = ', API code ' + problem.code;
+          break;
+        }
+      } catch { /* Raw CLI output may contain private data. */ }
+    }
+    const error = new Error(`lark-cli ${options.operation || 'API'} 返回失败 (exit ${result.status}${diagnostic})`);
     error.safeMessage = error.message;
     throw error;
   }
@@ -768,6 +778,25 @@ function archiveChoiceReader(field, options, archive, source, target) {
   };
 }
 
+// Feishu can render the same URL as Markdown, and multi-selects are sets.
+function sameMasterCell(wanted, actual, field) {
+  if (sameCell(wanted, actual, field.type)) return true;
+  if (field.type === 'select') {
+    const labels = value => [...new Set(selectLabels(value))].sort();
+    return JSON.stringify(labels(wanted)) === JSON.stringify(labels(actual));
+  }
+  if (field.type !== 'text' || typeof wanted !== 'string' || typeof actual !== 'string') return false;
+  const normalize = text => {
+    text = text.replace(/\r\n/g, '\n');
+    if (field.name === '公告链接' || field.name === '投递链接') {
+      const selfLink = /^\[(https?:\/\/[^\s\]]+)\]\((https?:\/\/[^\s]+)\)$/u.exec(text);
+      if (selfLink && selfLink[1] === selfLink[2]) return selfLink[2];
+    }
+    return text;
+  };
+  return normalize(wanted) === normalize(actual);
+}
+
 function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs) {
   const expected = new Map(), aliases = new Map();
   for (const entry of model.records) {
@@ -810,8 +839,12 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   // stops on conflicting edits rather than replacing them.
   const daily=process.env.GITHUB_EVENT_NAME==='schedule' && cloudWriter;
   const changes=[];
+  const businessColumns = ['公司','公司行业','招聘类型','工作地点','开始时间','截止日期','是否免笔试',
+    '岗位','公告链接','投递链接','届次','学历要求','备注','标记','招聘亮点'];
   function inspect(rows,collect=false) {
     const seen=new Map();
+    const conflicts = new Map();
+    let conflictingRows = 0;
     for (const row of rows) {
       const key=row[primary];
       if (!key && !nonEmpty(row['源记录ID']) && !nonEmpty(row['同步状态']) && fields.every(f=>!nonEmpty(row[f.name]))) continue;
@@ -819,16 +852,28 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
       if (!values) continue;
       if (seen.has(key)) throw new Error('总表存在重复的同步主键');
       const patch={};
+      let hasConflict = false;
       for (const f of fields.filter(f=>f.type!=='link')) {
-        if (sameCell(values[f.name],row[f.name],f.type)) continue;
+        if (sameMasterCell(values[f.name],row[f.name],f)) continue;
         if (!collect || !daily || !row['源记录ID'] || row['源记录ID']!==values['源记录ID']) {
-          throw new Error('总表业务字段与计划不符，已保留现值');
+          const column = businessColumns.indexOf(f.name) + 1;
+          const typeOf = v => v == null ? 'empty' : Array.isArray(v) ? 'array' : typeof v;
+          const bucket = [column, f.type, typeOf(values[f.name]), typeOf(row[f.name])].join('/');
+          conflicts.set(bucket, (conflicts.get(bucket) || 0) + 1);
+          hasConflict = true;
+          continue;
         }
         patch[f.name]=values[f.name] ?? null;
       }
+      if (hasConflict) conflictingRows++;
       if (Object.keys(patch).length) changes.push({recordId:row.record_id,fields:patch});
       if ((row['源记录ID']||'')!==(values['源记录ID']||'') || row['同步状态']!==values['同步状态']) throw new Error('总表来源标识不符');
       seen.set(key,row);
+    }
+    if (conflictingRows) {
+      console.log(JSON.stringify({master_compare:{checked:seen.size, conflicting_rows:conflictingRows,
+        by_column_type_and_value_shape:Object.fromEntries(conflicts)}}));
+      throw new Error('总表业务字段与计划不符，已保留现值');
     }
     return seen;
   }
