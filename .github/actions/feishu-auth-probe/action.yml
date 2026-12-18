@@ -1,5 +1,5 @@
-name: Feishu read-only session
-description: Restore and persist a single OAuth session for a sample or read-only plan
+name: Feishu encrypted session
+description: Protect one reader session and isolate the optional target writer
 inputs:
   source-base-token:
     description: Source Base token
@@ -38,9 +38,6 @@ inputs:
   history-expected-cutoff:
     description: Expected latest archive start date
     default: ''
-  prune-history:
-    description: Delete old and undated rows only from the September archive
-    default: 'false'
   master-write:
     description: Run a manual master import with an isolated target application
     default: 'false'
@@ -157,6 +154,7 @@ runs:
         SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
         TARGET_BASE_TOKEN: ${{ inputs.target-base-token }}
         TARGET_TABLE_ID: ${{ inputs.target-table-id }}
+        FEISHU_MASTER_REQUEST: daily-plan
         FEISHU_HISTORY_MODE: ${{ inputs.history-mode }}
         FEISHU_HISTORY_TABLE_ID: ${{ inputs.history-table-id }}
         FEISHU_HISTORY_EXPECTED_ROWS: ${{ inputs.history-expected-rows }}
@@ -190,7 +188,7 @@ runs:
       if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' && inputs.master-write == 'true' }}
       shell: bash
       env:
-        FEISHU_MASTER_REQUEST: ${{ inputs.prune-history == 'true' && 'prune-history' || 'import-master' }}
+        FEISHU_MASTER_REQUEST: daily-sync
         FEISHU_SYNC_WRITE_ENABLED: 'true'
         SOURCE_BASE_TOKEN: ${{ inputs.source-base-token }}
         SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
@@ -200,11 +198,9 @@ runs:
         FEISHU_HISTORY_EXPECTED_ROWS: ${{ inputs.history-expected-rows }}
         FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ inputs.history-expected-cutoff }}
       run: |
-        if [[ "$FEISHU_MASTER_REQUEST" == prune-history ]]; then
-          node depin-feishu-sync/sync.mjs --prune-history
-        else
-          node depin-feishu-sync/sync.mjs --master-apply
-        fi
+        set -euo pipefail
+        node depin-feishu-sync/sync.mjs --master-apply
+        FEISHU_SYNC_WRITE_ENABLED=false node depin-feishu-sync/sync.mjs --master-plan
 
     - name: Encrypt refreshed OAuth state after the read attempt
       id: seal_auth

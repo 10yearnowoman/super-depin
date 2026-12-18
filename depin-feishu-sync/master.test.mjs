@@ -29,41 +29,33 @@ test('local master entry point writes only the target, verifies source and archi
   fs.writeFileSync(state,JSON.stringify({arch:archive,src:live,dst:[{record_id:'recBlank'},{record_id:'recOld',公司:'已过期',开始时间:'2026-02-24'}]}));
   fs.writeFileSync(cli,`#!/usr/bin/env node
 const fs=require('node:fs'),file=${JSON.stringify(state)},state=JSON.parse(fs.readFileSync(file)),a=process.argv.slice(2),op=a[1],arg=k=>a[a.indexOf(k)+1],id=arg('--table-id');
-const pruning=fs.existsSync(file+'.prune');
-const writable=pruning?'arch':'dst';
+const rev=id=>state[id].length+(id==='dst' && fs.existsSync(file+'.rev')?fs.readFileSync(file+'.rev').length:0);
+const writable='dst';
 if(fs.existsSync(file+'.cloud')){
  const write=['+record-batch-create','+record-batch-update','+record-delete'].includes(op);
  if(arg('--as')!==(write?'bot':'user'))process.exit(91);
- if(write && (id!==writable||(pruning && op!=='+record-delete')||arg('--base-token')!=='dstbase'||process.env.TEST_TABLES||!process.env.LARKSUITE_CLI_CONFIG_DIR.endsWith('/feishu-master-writer/config')))process.exit(92);
+ if(write && (id!==writable||op==='+record-delete'||arg('--base-token')!=='dstbase'||process.env.TEST_TABLES||!process.env.LARKSUITE_CLI_CONFIG_DIR.endsWith('/feishu-master-writer/config')))process.exit(92);
 }
 const names=['公司','岗位','工作地点','招聘类型','开始时间','公告链接','投递链接','父记录'];
 const fields=names.map(name=>({name,id:name,type:({工作地点:'select',父记录:'link',开始时间:'datetime'})[name]||'text'}));
 const reply=data=>console.log(JSON.stringify({ok:true,data}));
-const lag=pruning && op==='+table-list' && fs.existsSync(file+'.stale') ? Number(fs.readFileSync(file+'.stale','utf8')) : null;
-if(lag!==null)fs.unlinkSync(file+'.stale');
-if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':pruning && id==='arch'?'招聘历史快照｜2026-09':id,rev:state[id].length,records_count:id==='arch' && lag!==null ? lag : state[id].length}))});
+if(op==='+table-list' && fs.existsSync(file+'.read502')){
+ fs.unlinkSync(file+'.read502');console.error(JSON.stringify({error:{code:502}}));process.exit(4);
+}
+if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':id==='src'?'秋招&春招汇总':'招聘历史快照｜2026-09',rev:rev(id),records_count:state[id].length}))});
 else if(op==='+field-list'){
  if(id==='dst')fields.push({name:'同步主键',type:'text',primary:true},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
  reply({fields,total:fields.length});
 }else if(op==='+field-search-options'){const options=['北京','上海','旧城','New Town','春招'].filter(v=>!(id==='dst' && v==='上海' && fs.existsSync(file+'.gap'))).map(name=>({name}));reply({options,total:options.length});}
-else if(op==='+record-get' && id===writable){
- if(fs.existsSync(file+'.read502')){
-   fs.unlinkSync(file+'.read502');console.error(JSON.stringify({error:{code:502}}));process.exit(4);
- }
- const ids=JSON.parse(arg('--json')).record_id_list,subset=state[id].filter(r=>ids.includes(r.record_id));
- fs.writeFileSync(arg('--output'),subset.map(r=>JSON.stringify(r)).join('\\n'));
- console.log(JSON.stringify({rev:state[id].length,table_id:id,records_count:subset.length}));
-}else if(op==='+record-delete' && id===writable && a.includes('--yes')){
- const ids=JSON.parse(arg('--json')).record_id_list;
- if(pruning)fs.writeFileSync(file+'.stale',String(state[id].length));
- state[id]=state[id].filter(r=>!ids.includes(r.record_id));
- fs.writeFileSync(file,JSON.stringify(state));reply({record_id_list:ids});
-}else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rows.length,table_id:id,records_count:rows.length,has_more:false}));}
+else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rev(id),table_id:id,records_count:rows.length,has_more:false}));}
 else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
  const payload=JSON.parse(fs.readFileSync(arg('--json').slice(1)));
  if(payload.create_records)for(const row of payload.create_records)state.dst.push({...row,record_id:'recT'+state.dst.length});
  else for(const [key,changes] of Object.entries(payload.update_records))Object.assign(state.dst.find(r=>r.record_id===key),changes);
- fs.writeFileSync(file,JSON.stringify(state));reply({});
+ fs.appendFileSync(file+'.rev','1');
+ fs.writeFileSync(file,JSON.stringify(state));
+ if(fs.existsSync(file+'.lost')){fs.unlinkSync(file+'.lost');console.error(JSON.stringify({error:{code:502}}));process.exit(4);}
+ reply({});
 }else process.exit(90);
 `,{mode:0o700});
   const run=(flag,extra={})=>spawnSync(process.execPath,['sync.mjs',flag],{cwd:dir,encoding:'utf8',env:{PATH:process.env.PATH,
@@ -104,7 +96,7 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   assert.deepEqual(JSON.parse(fs.readFileSync(state)), legacy);
   fs.writeFileSync(state, originalState);
   const ref='refs/heads/cursor/feishu-history-check-dfad';
-  const cloud={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',FEISHU_MASTER_REQUEST:'import-master',
+  const cloud={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',FEISHU_MASTER_REQUEST:'daily-sync',
     GITHUB_REPOSITORY:'10yearnowoman/super-depin',GITHUB_REF:ref,
     GITHUB_WORKFLOW_REF:'10yearnowoman/super-depin/.github/workflows/feishu-sync.yml@'+ref,RUNNER_TEMP:dir};
   for(const overrides of [{GITHUB_EVENT_NAME:'schedule'},{GITHUB_EVENT_NAME:'pull_request'},{GITHUB_REF:'refs/heads/other'},
@@ -130,16 +122,27 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   assert.match(conflict.stdout, /"conflicting_rows":1/);
   assert.doesNotMatch(conflict.stdout, /他人修改/);
   fs.writeFileSync(state+'.cloud','1');
-  const scheduled={...cloud,GITHUB_EVENT_NAME:'schedule',GITHUB_REF:'refs/heads/main',
-    GITHUB_WORKFLOW_REF:'10yearnowoman/super-depin/.github/workflows/feishu-sync.yml@refs/heads/main'};
+  const scheduled=cloud;
+  fs.writeFileSync(state+'.read502','1');
+  const preview=run('--master-plan',{...cloud,FEISHU_MASTER_REQUEST:'daily-plan'});
+  assert.equal(preview.status,0,preview.stderr);
+  assert.match(preview.stdout,/"read_retry":1/);
+  assert.match(preview.stdout,/"planned_update":1/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),after);
   const daily=run('--master-apply',scheduled);assert.equal(daily.status,0,daily.stderr);
   assert.equal(JSON.parse(fs.readFileSync(state)).dst.find(r=>r.公司==='甲').岗位,'研发');
   const noDate=JSON.parse(fs.readFileSync(state));
   noDate.src.find(r=>r.record_id==='recFresh').开始时间=null;fs.writeFileSync(state,JSON.stringify(noDate));
+  const withheld=run('--master-apply',scheduled);
+  assert.equal(withheld.status,0,withheld.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),noDate);
+  const dropped=JSON.parse(JSON.stringify(noDate));
+  dropped.src=dropped.src.filter(row=>row.record_id!=='recFresh');
+  fs.writeFileSync(state,JSON.stringify(dropped));
   const unsafe=run('--master-apply',scheduled);
   assert.notEqual(unsafe.status,0);
   assert.match(unsafe.stderr,/保护阈值/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(state)),noDate);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),dropped);
   // A 1-in-20 disappearance is within the guard. Verify status-only, repeat and restoration.
   const previous=JSON.parse(JSON.stringify(noDate));
   previous.src=live;
@@ -166,24 +169,23 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   const back=run('--master-apply',scheduled);
   assert.equal(back.status,0,back.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(state)),populated);
-  const beforePrune=JSON.parse(fs.readFileSync(state));
-  const kept=Array.from({length:8964},(_,i)=>({record_id:'keep'+i,开始时间:'2026-02-25'}));
-  beforePrune.arch=[...kept,{record_id:'old',开始时间:'2026-02-24'},{record_id:'missing'}];
-  const pruneEnv={...cloud,FEISHU_MASTER_REQUEST:'prune-history'};
-  fs.writeFileSync(state,JSON.stringify(beforePrune));
-  assert.notEqual(run('--prune-history',pruneEnv).status,0); // wrong display name
-  fs.writeFileSync(state+'.prune','1');
-  assert.notEqual(run('--prune-history',{...scheduled,FEISHU_MASTER_REQUEST:'prune-history'}).status,0);
-  assert.deepEqual(JSON.parse(fs.readFileSync(state)),beforePrune);
-  fs.writeFileSync(state+'.read502','1');
-  const cleanup=run('--prune-history',pruneEnv);
-  assert.equal(cleanup.status,0,cleanup.stderr);
-  assert.match(cleanup.stdout, /"archive_read_retry":1,"api_code":502/);
-  assert.match(cleanup.stdout,/"archive_verified":true,"deleted":2,"remaining":8964/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(state)),{...beforePrune,arch:kept});
-  const repeated=run('--prune-history',pruneEnv);
-  assert.equal(repeated.status,0,repeated.stderr);
-  assert.match(repeated.stdout,/"archive_verified":true,"deleted":0/);
+  // The removed archive cleanup command must never gain access to either table.
+  assert.notEqual(run('--prune-history',{...cloud,FEISHU_MASTER_REQUEST:'prune-history'}).status,0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),populated);
+  // Simulate an accepted create with a 502 receipt. The next plan must discover it.
+  const interrupted=JSON.parse(JSON.stringify(populated));
+  interrupted.src.push({...live[1],公司:'恢复测试',record_id:'recRecovery',公告链接:'https://example.org/jobs/9222'});
+  fs.writeFileSync(state,JSON.stringify(interrupted));
+  fs.writeFileSync(state+'.lost','1');
+  const uncertain=run('--master-apply',cloud);
+  assert.notEqual(uncertain.status,0);assert.match(uncertain.stdout,/"write_uncertain":true/);
+  assert.equal(JSON.parse(fs.readFileSync(state)).dst.length,populated.dst.length+1);
+  const resumed=run('--master-apply',cloud);
+  assert.equal(resumed.status,0,resumed.stderr);assert.match(resumed.stdout,/"created":0/);
+  const checked=JSON.parse(fs.readFileSync(state));
+  assert.equal(checked.dst.filter(r=>r.源记录ID==='recRecovery').length,1);
+  assert.deepEqual(checked.arch,populated.arch);
+  assert.deepEqual(checked.src,interrupted.src);
 
 });
 
@@ -204,4 +206,18 @@ test('retention includes midnight in Beijing and distinguishes missing dates fro
   assert.equal(retention('2026/02/25'),'keep');
   assert.equal(retention(null),'undated');
   assert.equal(retention('2026-02-31'),'unrecognized');
+});
+
+test('daily dispatcher serializes OAuth, pins main and has no destructive operation',()=>{
+  const yml=fs.readFileSync(new URL('../.github/workflows/feishu-sync.yml',import.meta.url),'utf8');
+  const action=fs.readFileSync(new URL('../.github/actions/feishu-auth-probe/action.yml',import.meta.url),'utf8');
+  assert.equal(yml.match(/- cron:/g)?.length,1);
+  assert.match(yml,/cron: "17 19 \* \* \*"/);
+  assert.match(yml,/group: feishu-hiring-sync/);
+  assert.match(yml,/ref: refs\/heads\/main/);
+  assert.match(yml,/environment: feishu-master-write/);
+  assert.match(yml,/git rev-parse HEAD/);
+  assert.match(yml,/FEISHU_MASTER_PAUSED/);
+  assert.doesNotMatch(yml+action,/prune-history|record-delete/);
+  assert.match(action,/--master-apply[\s\S]*FEISHU_SYNC_WRITE_ENABLED=false node .*--master-plan/);
 });

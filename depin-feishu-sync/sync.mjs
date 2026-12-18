@@ -8,14 +8,12 @@ import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const master = args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
-const pruneArchive = args.length === 1 && args[0] === '--prune-history';
-const apply = pruneArchive || args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
-const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && (master || pruneArchive) && apply &&
-  (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
-   (process.env.GITHUB_EVENT_NAME === 'schedule' && process.env.GITHUB_REF === 'refs/heads/main' && !pruneArchive)) &&
-  process.env.FEISHU_MASTER_REQUEST === (pruneArchive ? 'prune-history' : 'import-master') &&
+const apply = args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
+const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && master && apply &&
+  process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+  process.env.FEISHU_MASTER_REQUEST === 'daily-sync' &&
   process.env.GITHUB_REPOSITORY === '10yearnowoman/super-depin' &&
-  ['refs/heads/main','refs/heads/cursor/feishu-history-check-dfad'].includes(process.env.GITHUB_REF) &&
+  process.env.GITHUB_REF === 'refs/heads/cursor/feishu-history-check-dfad' &&
   process.env.GITHUB_WORKFLOW_REF === `${process.env.GITHUB_REPOSITORY}/.github/workflows/feishu-sync.yml@${process.env.GITHUB_REF}`;
 const writeAllowed = apply && process.env.FEISHU_SYNC_WRITE_ENABLED === 'true' &&
   (process.env.GITHUB_ACTIONS !== 'true' || cloudWriter);
@@ -75,21 +73,30 @@ function cli(args, options = {}) {
   if (!writeAllowed && !['+table-list', '+field-list', '+record-list', '+record-get', '+field-search-options'].includes(args[0])) {
     throw new Error('只读模式禁止写入');
   }
-  const isMutation = ['+record-batch-create','+record-batch-update','+record-delete'].includes(args[0]);
-  if (args[0] === '+record-delete' && !pruneArchive) throw new Error('总表禁止物理删除');
-  if (pruneArchive && isMutation && (args[0] !== '+record-delete' || !cloudWriter)) throw new Error('历史清理仅支持手动删除');
+  const isMutation = ['+record-batch-create','+record-batch-update'].includes(args[0]);
+  if (!isMutation && !['+table-list','+field-list','+record-list','+record-get','+field-search-options'].includes(args[0])) {
+    throw new Error('同步禁止删除和其他未授权操作');
+  }
   if (cloudWriter && isMutation) {
     if (args[1] !== '--base-token' || args[2] !== requiredEnv('TARGET_BASE_TOKEN') ||
-        args[3] !== '--table-id' || args[4] !== requiredEnv(pruneArchive ? 'FEISHU_HISTORY_TABLE_ID' : 'TARGET_TABLE_ID')) {
+        args[3] !== '--table-id' || args[4] !== requiredEnv('TARGET_TABLE_ID')) {
       throw new Error('写入目标与招聘岗位总表不符');
     }
     return runCli(['base', ...args], {...options, writer:true});
   }
-  if (cloudWriter && !['+table-list','+field-list','+record-list','+record-get','+field-search-options'].includes(args[0])) {
-    throw new Error('总表任务不支持该操作');
+  // Only replay reads. A lost create receipt does not imply the server rejected it.
+  for (let attempt=0;;attempt++) {
+    try { return runCli(['base', ...args], options); }
+    catch (err) {
+      if (!master || isMutation || attempt>=3 || ![429,500,502,503,504].includes(err.apiCode)) throw err;
+      console.log(JSON.stringify({read_retry:attempt+1,api_code:err.apiCode}));
+      pause(1000 * 2**attempt);
+    }
   }
-  return runCli(['base', ...args], options);
 }
+
+// CLI calls already run synchronously under the single-process sync lock.
+function pause(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms); }
 
 function runCli(args, options) {
   const cliPath = process.env.LARK_CLI || 'lark-cli';
@@ -866,7 +873,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   }
   // Initial load is create-only. A retry accepts previous verified rows and
   // stops on conflicting edits rather than replacing them.
-  const daily=process.env.GITHUB_EVENT_NAME==='schedule' && cloudWriter;
+  const daily=cloudWriter || (!apply && ['daily-plan','daily-sync'].includes(process.env.FEISHU_MASTER_REQUEST));
   const changes=[];
   const businessColumns = ['公司','公司行业','招聘类型','工作地点','开始时间','截止日期','是否免笔试',
     '岗位','公告链接','投递链接','届次','学历要求','备注','标记','招聘亮点'];
@@ -932,7 +939,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     if (status === 'keep') continue;
     if (expected.get(key)?.['源记录ID'] || aliases.has(id)) throw new Error('待确认记录的映射不一致');
     protectedKeys.add(key);
-    if (row['同步状态'] === '正常') {
+    if (!live && row['同步状态'] === '正常') {
       markers.push({recordId:row.record_id,fields:{同步状态:'待确认删除'}});
     }
   }
@@ -944,6 +951,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   if (target.length+creates.length>maxRows) throw new Error('总表容量不足');
   const reread=()=>{
     const latest=tableInfo(base,table.id);
+    if (latest.rev!==cursor.rev || latest.count!==cursor.count) throw new Error('最终回读前总表已变更');
     const page=readAllRows(base,latest,pageSize,'总表回读');
     requireSourceSnapshot(base,table.id,latest,page.rows,page.rev,'总表回读');
     const actual = new Set(page.rows.map(row=>row.record_id));
@@ -1021,7 +1029,10 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
         JSON.stringify(actual)!==JSON.stringify(wanted)) throw new Error('已有父记录关联发生冲突');
   }
   const unsafeMarkers = markers.length>100 || markers.length>bound*0.05;
-  const blocked = unsafeMarkers || missingCells>0 || invalidChoices>0 || nonStringText>0;
+  const excessive = daily && (changes.length>500 || creates.length>1000 || plannedLinks>500);
+  const malformedText = [...creates,...changes].some(op=>fields.some(f=>
+    f.type==='text' && nonEmpty(op.fields[f.name]) && typeof op.fields[f.name]!=='string'));
+  const blocked = excessive || malformedText || unsafeMarkers || missingCells>0 || invalidChoices>0 || nonStringText>0;
   // masterRows classifies without a target; its placeholder target counts are not live metrics.
   const {target_business_rows_before, target_other_rows_before, initial_projection_applicable, ...summary} = model.summary;
   console.log(JSON.stringify({master_preview:summary,matched_existing:existing.size,
@@ -1030,13 +1041,77 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     projected_rows:target.length+creates.length,unmatched_existing:target.length-existing.size,
     bound_source_rows:bound,missing_option_cells:missingCells,invalid_choices:invalidChoices,blocked}));
   if (unsafeMarkers) throw new Error('待确认删除数量超过保护阈值，未写入');
+  if (excessive) throw new Error('超出每日新增、更新或关联数量保护阈值');
   if (apply && blocked) throw new Error('选择项缺失或字段不兼容，已在写入前停止');
-  if (!apply) { console.log('master_plan=success writes=0'); return; }
+  if (!apply) {
+    if (process.env.FEISHU_MASTER_REQUEST==='daily-sync' &&
+        (blocked || creates.length || changes.length || markers.length || plannedLinks)) {
+      throw new Error('写后对账存在剩余变更，请重新预检');
+    }
+    console.log('master_plan=success writes=0');
+    return;
+  }
   checkInputs();
   const liveTarget=tableInfo(base,table.id);
   if (liveTarget.rev!==table.rev || liveTarget.count!==target.length) throw new Error('总表已变更，请重新读取');
-  if (changes.length) batchWrite('update',base,table.id,changes,scratch,'总表更新');
-  if (creates.length) batchWrite('create',base,table.id,creates,scratch,'总表新增');
+  let cursor=liveTarget;
+  let previousRows=target;
+  function writeChecked(operation,items,label) {
+    for (let offset=0;offset<items.length;offset+=200) {
+      const batch=items.slice(offset,offset+200);
+      checkInputs();
+      const before=tableInfo(base,table.id);
+      if (before.rev!==cursor.rev || before.count!==cursor.count) throw new Error('批次前总表变更');
+      const count=before.count+(operation==='create'?batch.length:0);
+      try { batchWrite(operation,base,table.id,batch,scratch,label); }
+      catch (err) {
+        console.log(JSON.stringify({write_uncertain:true,api_code:err.apiCode||null,requested:batch.length}));
+        throw new Error('写入结果未确认，停止并在下一次运行时重新对账');
+      }
+      // Table metadata can lag a successful write. Never retry the mutation.
+      let after;
+      for (const delay of [0,1000,2000,4000,8000,15000]) {
+        if (delay) pause(delay);
+        after=tableInfo(base,table.id);
+        if (after.count===count && after.rev!==before.rev) break;
+        if (after.count>count || after.count<before.count) throw new Error('批次后出现计划外行数');
+      }
+      if (after.count!==count || after.rev===before.rev) throw new Error('写入后总表尚未稳定');
+      const page=readAllRows(base,after,pageSize,'批次核验');
+      requireSourceSnapshot(base,table.id,after,page.rows,page.rev,'批次核验');
+      const {byRecordId}=buildTargetIndex(page.rows);
+      const old=buildTargetIndex(previousRows).byRecordId;
+      const patches=new Map(batch.map(op=>[op.recordId,op.fields]));
+      const changed=[];
+      for (const [id,row] of old) {
+        const actual=byRecordId.get(id), patch=patches.get(id);
+        if (!actual || row[primary]!==actual[primary] || row['源记录ID']!==actual['源记录ID'] ||
+            actual['同步状态']!==(patch?.['同步状态'] ?? row['同步状态'])) throw new Error('批次回读标识或状态异常');
+        for (const f of fields) {
+          if (f.type==='link') {
+            const refs=v=>[...collectRefs(v,byRecordId)].sort();
+            const wanted=patch?.[f.name] ?? row[f.name];
+            if (JSON.stringify(refs(wanted))!==JSON.stringify(refs(actual[f.name])) ||
+                (nonEmpty(wanted) && !refs(wanted).length) || findUnresolvedRecordIds(actual[f.name],byRecordId).size)
+              throw new Error('批次关联回读异常');
+          } else if (!sameMasterCell(patch && Object.hasOwn(patch,f.name)?patch[f.name]:row[f.name],actual[f.name],f)) {
+            throw new Error('批次字段回读异常');
+          }
+        }
+        if (patch) changed.push(actual);
+      }
+      if (operation==='create') {
+        const fresh=page.rows.filter(row=>!old.has(row.record_id));
+        const seen=inspect(fresh);
+        if (seen.size!==batch.length || batch.some(item=>!seen.has(item.fields[primary]))) throw new Error('新增回读不符');
+      } else if (changed.length!==batch.length) throw new Error('更新行数不符');
+      previousRows=page.rows;
+      cursor=after;
+      console.log(JSON.stringify({batch_verified:true,operation,count:batch.length,total:after.count}));
+    }
+  }
+  writeChecked('update',changes,'总表更新');
+  writeChecked('create',creates,'总表新增');
   let verified=reread();
   if (verified.seen.size!==expected.size) throw new Error('总表业务行回读数量不符');
   function missingLinks(snapshot) {
@@ -1056,7 +1131,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
   if (links.length) {
     checkInputs();
     if (tableInfo(base,table.id).rev!==verified.table.rev) throw new Error('总表关联写入前发生变化');
-    batchWrite('update',base,table.id,links,scratch,'总表父记录');
+    writeChecked('update',links,'总表父记录');
     verified=reread();
     if (verified.seen.size!==expected.size || missingLinks(verified).length) throw new Error('总表关联回读不符');
   }
@@ -1070,7 +1145,7 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
       if (!actual || [primary,'源记录ID','同步状态'].some(k=>actual[k]!==before[k])) throw new Error('待确认行发生变化');
     }
     if (tableInfo(base,table.id).rev!==verified.table.rev) throw new Error('总表标记前发生变化');
-    batchWrite('update',base,table.id,markers,scratch,'总表待确认删除标记');
+    writeChecked('update',markers,'总表待确认删除标记');
     verified=reread();
     const after = new Map(verified.rows.map(row=>[row.record_id,row]));
     if (markers.some(m=>after.get(m.recordId)?.['同步状态']!=='待确认删除') ||
@@ -1090,85 +1165,6 @@ function requiredEnv(name) {
   const value = process.env[name]?.trim();
   if (!value || value.startsWith('replace_with_')) throw new Error(`缺少配置 ${name}，请先填写本地 .env`);
   return value;
-}
-
-async function pruneHistory(base, id, pageSize, scratch) {
-  const name = '招聘历史快照｜2026-09';
-  async function readWithRetry(read) {
-    const delays = [1000, 2000, 4000, 8000, 16000, 30000];
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return read();
-      } catch (error) {
-        if (![429, 500, 502, 503, 504].includes(error.apiCode) || attempt >= delays.length) throw error;
-        console.log(JSON.stringify({archive_read_retry:attempt + 1, api_code:error.apiCode}));
-        await new Promise(resolve => setTimeout(resolve, delays[attempt]));
-      }
-    }
-  }
-  function info() {
-    const table = tableInfo(base, id);
-    if (table.name !== name || !Number.isSafeInteger(table.rev)) throw new Error('历史表身份或版本不符');
-    return table;
-  }
-  function snapshot() {
-    const table = info();
-    const page = readAllRows(base, table, pageSize, name);
-    requireSourceSnapshot(base, id, table, page.rows, page.rev, name);
-    return {table, rows:page.rows};
-  }
-  const fields = await readWithRetry(() => fieldList(base, id, 'archive'));
-  if (!fields.some(f => f.name === '开始时间' && ['text','datetime'].includes(f.type))) throw new Error('历史表缺少开始时间列');
-  const before = await readWithRetry(snapshot);
-  const keep = new Set(), remove = new Map();
-  const counts = {older:0, undated:0};
-  for (const row of before.rows) {
-    const key = row.record_id, reason = retention(row['开始时间']);
-    if (!key || keep.has(key) || remove.has(key) || reason === 'unrecognized') throw new Error('历史表日期或记录标识异常');
-    if (reason === 'keep') keep.add(key);
-    else {
-      remove.set(key, reason);
-      counts[reason]++;
-    }
-  }
-  console.log(JSON.stringify({archive_before:before.rows.length, archive_keep:keep.size, ...counts}));
-  if (keep.size !== 8964 || counts.older > 6003 || counts.undated > 7) throw new Error('历史表与已核对范围不符');
-  const ids = [...remove.keys()];
-  let previous = before.table;
-  for (let i = 0; i < ids.length; i += 200) {
-    const batch = ids.slice(i, i + 200);
-    const args = ['--base-token',base,'--table-id',id,'--json',JSON.stringify({record_id_list:batch})];
-    const manifest = await readWithRetry(() => cli(['+record-get',...args,'--format','ndjson','--output','prune.ndjson','--overwrite'], {cwd:scratch,operation:'复核历史记录'}));
-    const rows = parseRowsFile(path.join(scratch,'prune.ndjson'));
-    const checked = new Set(rows.map(r => r.record_id));
-    if (manifest.table_id !== id || (manifest.rev != null && Number(manifest.rev) !== previous.rev) ||
-        rows.length !== batch.length || batch.some(k => !checked.has(k)) ||
-        rows.some(r => retention(r['开始时间']) !== remove.get(r.record_id))) throw new Error('待删历史记录发生变化');
-    if ((await readWithRetry(info)).rev !== previous.rev) throw new Error('历史表在删除前发生变化');
-    const receipt = requireOk(cli(['+record-delete',...args,'--yes','--format','json'], {operation:'删除历史记录'}),'删除历史记录');
-    if (receipt?.record_id_list != null) {
-      const confirmed = new Set(Array.isArray(receipt.record_id_list) ? receipt.record_id_list : []);
-      if (confirmed.size !== batch.length || batch.some(key => !confirmed.has(key))) {
-        throw new Error('飞书返回的删除记录与申请的批次不一致，请回读历史表');
-      }
-    }
-    const expectedCount = previous.count - batch.length;
-    let next = await readWithRetry(info);
-    for (const waitMs of [1000, 2000, 4000, 8000, 15000, 30000]) {
-      if (next.count === expectedCount) break;
-      if (next.count > previous.count || next.count < expectedCount) break;
-      await new Promise(resolve => setTimeout(resolve, waitMs));
-      next = await readWithRetry(info);
-    }
-    console.log(JSON.stringify({archive_batch_size:batch.length, before:previous.count,
-      expected:expectedCount, observed:next.count}));
-    if (next.count !== expectedCount) throw new Error('本批行数尚未核实；已停止后续删除');
-    previous = next;
-  }
-  const after = await readWithRetry(snapshot);
-  if (after.rows.length !== keep.size || new Set(after.rows.map(r => r.record_id)).size !== keep.size ||
-      after.rows.some(r => !keep.has(r.record_id) || retention(r['开始时间']) !== 'keep')) throw new Error('历史表最终回读不符');
-  console.log(JSON.stringify({archive_verified:true, deleted:ids.length, remaining:after.rows.length}));
 }
 
 async function main() {
@@ -1200,13 +1196,6 @@ async function main() {
     if (!Number.isInteger(maxRows) || maxRows < 1) throw new Error('TARGET_MAX_ROWS 配置无效');
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 2000) throw new Error('PAGE_SIZE 配置必须为 1 至 2000 的整数');
 
-    if (pruneArchive) {
-      const historyId = requiredEnv('FEISHU_HISTORY_TABLE_ID');
-      if (!cloudWriter || historyId === targetTableId || historyId === sourceTableId) throw new Error('历史清理目标或执行身份不符');
-      scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'depin-history-'));
-      await pruneHistory(targetBase, historyId, pageSize, scratch);
-      return;
-    }
     const sourceTableBefore = tableInfo(sourceBase, sourceTableId);
     let targetTableBefore = tableInfo(targetBase, targetTableId);
     for (const table of [sourceTableBefore, targetTableBefore]) {
@@ -1242,6 +1231,9 @@ async function main() {
       requireSourceSnapshot(targetBase, historyId, archiveBefore, archive.rows, archive.rev, '历史快照');
       if (master) {
         if (targetTableBefore.name !== '招聘岗位总表') throw new Error('目标名称与招聘岗位总表不符');
+        if (['daily-plan','daily-sync'].includes(process.env.FEISHU_MASTER_REQUEST) &&
+            (sourceTableBefore.name!=='秋招&春招汇总' || archiveBefore.name!=='招聘历史快照｜2026-09' ||
+             schema.primaryName!=='同步主键')) throw new Error('同步表身份不符合预期');
         const {masterRows} = await import('./history.mjs');
         const model = masterRows(archive.rows,sourceRead.rows,targetRead.rows,schema.primaryName);
         console.log(JSON.stringify({master_snapshot:{

@@ -1,28 +1,21 @@
 # 得聘飞书招聘表同步
 
-常规任务读取飞书表，首次总表导入使用单独的手动操作。
+## 每日同步与验收
 
-## 首次写入招聘岗位总表
+每天北京时间 03:17（UTC 19:17）由 main 的 Feishu hiring sync 调度一次。GitHub 排队可能延迟启动。首次合并到指定基线时另执行一次上线核验。调度只使用 GitHub 工作流令牌，核对生产分支的工作流定义后派发，并等待实际任务完成。生产分支 `cursor/feishu-history-check-dfad` 承载现有 OAuth 缓存及部署权限，请保留该分支，仅由受信任维护者更新。若修改 feishu-sync.yml，两个分支的工作流文件必须一致。实际执行检出 main 并校验提交号，工作流不接受任意代码引用。
 
-1. 在飞书开放平台准备一个专门写入总表的企业自建应用。进入「权限管理」，选择应用身份的「新增记录」（`base:record:create`）和「更新记录」（`base:record:update`）。发布包含这两项权限的版本，如企业要求则由管理员审批。
-2. 打开「DEPIN CAREER｜招聘岗位数据库」，在「更多」中选择「添加文档应用」，添加上一步的应用并授予编辑权限。如果启用了高级权限，把可新增、可编辑的范围限定在「招聘岗位总表」。源表、归档和总表回读由原来的用户身份负责。
-3. 在 GitHub 仓库 Settings → Environments 中建立 `feishu-master-write`，部署分支限制为本次核对分支 `cursor/feishu-history-check-dfad`。在 Environment secrets 保存 `FEISHU_WRITER_APP_ID` 和 `FEISHU_WRITER_APP_SECRET`，值来自写入应用的「凭证与基础信息」。仅将密钥输入 GitHub 的 Secret 输入框。
-4. Actions → Feishu hiring sync → Run workflow，选同一分支，operation 选 `import-master`。可在同一仓库用 `gh workflow run feishu-sync.yml --ref cursor/feishu-history-check-dfad -f operation=import-master` 发起相同的手动运行。若 Environment 配置了审批，请核对分支和提交后批准。
-5. 任务读取最新源表和归档，保留暂缓项，以稳定主键分批写入，只补已确认的关联。查看日志末尾的 `master_verified: true`、`created`、`verified_business_rows` 和 `verified_total_rows`，并确认整个任务最终成功。若中途失败，先看日志，再用同一提交重跑：已核实的相同行会跳过，发现冲突会停止。
-
-## 总表预检和保护
-
-- 手动选择 `plan`。工作流内统一设置 `FEISHU_HISTORY_EXPECTED_ROWS=8964`，不再读取同名旧仓库变量。归档最晚开始日来自仓库变量 `FEISHU_HISTORY_EXPECTED_CUTOFF`，本次核对为 2026-10-02。每次都会比对归档快照的实际行数与最晚日期。
-- 首次导入和定时同步都按北京时间从 2026-02-25 开始筛选新岗位。已有空行、人工行和过期行占用容量，不能靠删除它们腾空间。总表路径禁止物理删除，独立的历史归档清理不属于同步步骤。
-- 对已绑定、状态正常的岗位，确认来源消失或失去有效日期后仅标记「待确认删除」。先完成正常写入和关联复核，再标记和回读。超过 100 条或绑定行的 5% 则拦截。重新出现且原绑定一致的有效岗位可恢复正常。
-- 先核对 `master_snapshot`、`master_preview` 与 `blocked`。只读任务成功表示计算完成，`blocked=true` 时不能导入。`option_stats.column` 按代码中业务列编号，1 为公司、2 为公司行业、3 为招聘类型、4 为工作地点、7 为是否免笔试、11 为届次、12 为学历要求。缺失选项或不兼容选择值会拦截写入。无 `target_limits` 数据时需另核对平台额度，不能把程序上限当作飞书实际额度。
-- 任务合并到 main 且确认环境允许 main 后，只有将仓库变量 `FEISHU_MASTER_DAILY_ENABLED` 设为 `true` 才运行每日正式同步，计划时间为北京时间 03:17。默认关闭。读取 OAuth 和临时写入身份隔离。
+- 手动进入 Actions → Feishu hiring sync，选 main，留空 main_sha。默认 plan 只读，sync 运行与每日相同的对账。调度任务摘要链接指向实际运行。查看 master_snapshot、master_preview、master_verified、写后计划和 oauth_ciphertext_readback。
+- 将仓库变量 FEISHU_MASTER_PAUSED 设置为 true 可暂停新的写入任务。只读计划仍可运行。移除暂停变量或设置 false 恢复。旧版只读和每日开关不再参与调度。
+- 每次比对源表、历史快照与目标表。历史基准为 8,964 行，最晚日期 2026-10-02。仅源记录确实消失、绑定明确且原状态正常时标记待确认删除，不物理删除。日期失效时保留原行。恢复同一绑定后可回到正常。单次新增超过 1,000、更新或关联各超过 500、删除标记超过 100 或绑定行的 5% 均停止。新选项缺失、重复主键或快照变化同样中止。
+- 每批最多 200 条，先更新和新增，再校验关联，最后标记。每批回读并核对已有标识及字段。写完重新只读对账。无并发源变化时新增、更新和标记应归零。源表在核验时出现新变化应重新执行 plan。
+- 临时读取失败仅对指定错误码限次退避。写入异常不直接重发，已成功的批次保留。先查实际任务及加密缓存核验结果，再运行 plan，确认剩余变更合理后执行 sync 或等待下一次调度。遇到字段、绑定或容量冲突应先排查，不清空目标表。缓存丢失或刷新失效时暂停写入，使用新授权在生产分支显式恢复，不重放旧授权包。不要把凭据放进代码、日志、评论或构建产物。
+- 生产写入环境使用 feishu-master-write，写入应用需要新增和更新记录权限，编辑范围限目标表。源表、归档和总表回读使用只读用户身份。失败在 GitHub Actions 显示，请维护者订阅失败通知。
 
 ## 运行顺序
 
 1. 在可信本地环境核验官方 lark-cli v1.0.99、应用配置、最小用户权限和刷新能力。源表只授予读权限。Windows 原生 DPAPI 状态不能靠复制目录迁移。使用 Linux 独立目录并先验证在干净环境恢复后可以读取。禁止在 Runner 发起设备授权。
 2. 在私有 Linux 会话中使用下方 bootstrap.sh 生成双目录加密包。遗失初代密钥时按下方 V2 迁移步骤操作。检查目录不含无关文件。将密文的 Base64 值安全配置到 LARK_AUTH_STATE_BLOB_V2，最长 49152 字符。密钥 LARK_AUTH_STATE_KEY_V2 必须是匹配的 64 位十六进制值。凭据、密文、密钥和招聘数据不得提交或输出。配置 SOURCE_BASE_TOKEN 和 SOURCE_TABLE_ID。
-3. 在 main 手动运行 feishu-auth-probe.yml。首次或重新授权时，使用新生成的 BLOB 并显式选择 bootstrap。常规运行不要选择。第一个 Runner 读取至多 10 行，第二、三个必须精确命中本次尝试上一台保存的缓存。失败后重跑整个探头，不能只重跑后半段。push 成功仅代表配置格式检查。
+3. 在生产分支手动运行 feishu-auth-probe.yml。首次或重新授权时，使用新生成的 BLOB 并显式选择 bootstrap。常规运行不要选择。第一个 Runner 读取至多 10 行，第二、三个必须精确命中本次尝试上一台保存的缓存。失败后重跑整个探头，不能只重跑后半段。push 成功仅代表配置格式检查。
 4. 配置 TARGET_BASE_TOKEN 和 TARGET_TABLE_ID。手动运行 main 上的 feishu-sync.yml，核对计划、删除量、关联、选项、容量及 blocked。目标主字段必须是明确标注的专用文本字段，不能与源字段同名。源记录ID、同步状态为保留文本字段。只支持父记录自关联。读取权限不证明写入权限。
 5. 手动运行选择 plan 时只做预检。
 
@@ -63,7 +56,7 @@ PR 的 fixture-1 到 fixture-3 只使用公开测试密钥和模拟序号，缓�
 3. 有权配置仓库且用户本人在场时，在不会被代理记录的私有终端运行 `bash depin-feishu-sync/bootstrap.sh --rotate`。本人输入 PREPARE，隐藏输入已有应用 ID 与 App Secret，浏览器完成授权。工具在内存生成 32 字节随机密钥，不读取或覆盖旧 Secret。授权和加密回读成功后，ROTATE 确认添加 LARK_AUTH_STATE_KEY_V2，UPLOAD 确认添加 LARK_AUTH_STATE_BLOB_V2。检查和上传不是原子事务，切勿并行操作。仅加密输出保留在私有临时目录。旧密钥不能解密新包，新密钥也无法找回历史凭据。
 4. 如果只写入 KEY_V2，保留原加密输出，核对它确实来自本次已成功写入密钥的终端。确认无并发修改且 BLOB_V2 仍缺失时，使用 `bash depin-feishu-sync/upload-bootstrap.sh /tmp/depin-export.XXXXXXXX/bootstrap.blob` 续传原文件。不得重新生成。如果未能确定密钥上传结果、丢失密文或发现其他冲突，请停止并审核。已存在完整 V2 时跳过新建，使用 check_pair 验证。不打印任何凭据。
 5. 两项 V2 都准备好后，再由部署负责人审核合并。此版本的云端工作流只认 V2，不自动回退。首次在 main 手动运行探头，仅开启 check_pair，确认 key_pair_verified=true，真实探头全部跳过。此模式只验证密钥和包结构，不能证明飞书授权。验证失败立即停止。成功后清理本次临时输出。
-6. 首次真实只读探头取消 check_pair，开启 bootstrap。确认三台 Runner 均成功且 oauth_ciphertext_readback=verified。第二次运行时两项都关闭，验证 v4 缓存恢复。不要重放已经轮换的 BLOB。真实续期必须跨令牌到期另验。未经批准禁止启用计划任务、写入目标表或清理旧 Secrets。
+6. 在生产分支运行首次真实只读探头，取消 check_pair，开启 bootstrap。确认三台 Runner 均成功且 oauth_ciphertext_readback=verified。第二次运行时两项都关闭，验证 v4 缓存恢复。不要重放已经轮换的 BLOB。真实续期必须跨令牌到期另验。未经批准禁止启用计划任务、写入目标表或清理旧 Secrets。
 
 ### 工具边界
 
