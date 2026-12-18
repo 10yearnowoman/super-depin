@@ -2,7 +2,9 @@ name: Feishu hiring sync (read-only plan)
 
 'on':
   schedule:
-    - cron: "17 * * * *"
+    # 03:17 Asia/Shanghai. The plan job still stays off unless
+    # FEISHU_PLAN_SCHEDULE_ENABLED is true; workflow_dispatch remains.
+    - cron: "17 19 * * *"
   workflow_dispatch:
 
 permissions:
