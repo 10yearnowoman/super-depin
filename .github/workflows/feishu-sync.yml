@@ -2,9 +2,6 @@ name: Feishu hiring sync
 run-name: ${{ inputs.operation == 'prune-history' && 'Delete old and undated September archive records' || (github.event_name == 'schedule' || inputs.operation == 'import-master') && 'Import and verify recruitment master' || 'Read-only recruitment plan' }}
 
 'on':
-  push:
-    branches: ['cursor/feishu-history-check-dfad']
-    paths: ['.github/workflows/feishu-sync.yml']
   schedule:
     - cron: "17 19 * * *"
   workflow_dispatch:
@@ -32,7 +29,7 @@ env:
 
 jobs:
   plan:
-    if: ${{ (github.event_name == 'push' && github.event.before == '4d8687e4b43fca4c2d14fb9940ff30d97aa1a0aa' && github.run_attempt == 1 && github.ref == 'refs/heads/cursor/feishu-history-check-dfad') || github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && inputs.operation != 'prune-history' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && inputs.operation != 'prune-history' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
