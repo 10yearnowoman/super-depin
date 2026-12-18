@@ -7,23 +7,18 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
-const canary = args.length === 1 && args[0] === '--master-canary';
-let submitted = false, appended = false;
-const master = canary || args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
+const master = args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
 const pruneArchive = args.length === 1 && args[0] === '--prune-history';
-const apply = canary || pruneArchive || args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
+const apply = pruneArchive || args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
 const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && (master || pruneArchive) && apply &&
-  (canary ? (process.env.GITHUB_EVENT_NAME === 'push' &&
-    process.env.GITHUB_RUN_ATTEMPT === '1' && process.env.GITHUB_REF === 'refs/heads/cursor/feishu-history-check-dfad' &&
-    process.env.CANARY_PARENT === '17cd5ea8f6f01aa8dc2747f7745104775a579346') :
-   process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
+  (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
    (process.env.GITHUB_EVENT_NAME === 'schedule' && process.env.GITHUB_REF === 'refs/heads/main' && !pruneArchive)) &&
-  process.env.FEISHU_MASTER_REQUEST === (canary ? 'one-row' : pruneArchive ? 'prune-history' : 'import-master') &&
+  process.env.FEISHU_MASTER_REQUEST === (pruneArchive ? 'prune-history' : 'import-master') &&
   process.env.GITHUB_REPOSITORY === '10yearnowoman/super-depin' &&
   ['refs/heads/main','refs/heads/cursor/feishu-history-check-dfad'].includes(process.env.GITHUB_REF) &&
   process.env.GITHUB_WORKFLOW_REF === `${process.env.GITHUB_REPOSITORY}/.github/workflows/feishu-sync.yml@${process.env.GITHUB_REF}`;
 const writeAllowed = apply && process.env.FEISHU_SYNC_WRITE_ENABLED === 'true' &&
-  ((!canary && process.env.GITHUB_ACTIONS !== 'true') || cloudWriter);
+  (process.env.GITHUB_ACTIONS !== 'true' || cloudWriter);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = path.join(ROOT, 'logs', 'sync.jsonl');
 const LOCK_PATH = path.join(ROOT, '.sync.lock');
@@ -80,8 +75,7 @@ function cli(args, options = {}) {
   if (!writeAllowed && !['+table-list', '+field-list', '+record-list', '+record-get', '+field-search-options'].includes(args[0])) {
     throw new Error('只读模式禁止写入');
   }
-  const changeField=canary && args[0]==='+field-update';
-  const isMutation = changeField || ['+record-batch-create','+record-batch-update','+record-delete'].includes(args[0]);
+  const isMutation = ['+record-batch-create','+record-batch-update','+record-delete'].includes(args[0]);
   if (args[0] === '+record-delete' && !pruneArchive) throw new Error('总表禁止物理删除');
   if (pruneArchive && isMutation && (args[0] !== '+record-delete' || !cloudWriter)) throw new Error('历史清理仅支持手动删除');
   if (cloudWriter && isMutation) {
@@ -89,21 +83,9 @@ function cli(args, options = {}) {
         args[3] !== '--table-id' || args[4] !== requiredEnv(pruneArchive ? 'FEISHU_HISTORY_TABLE_ID' : 'TARGET_TABLE_ID')) {
       throw new Error('写入目标与招聘岗位总表不符');
     }
-    if (changeField) {
-      if (submitted || appended || args[5]!=='--field-id' || !/^fld[a-zA-Z0-9_-]+$/.test(args[6]) ||
-          args[7]!=='--json' || args[8]!=='@industry.json') throw new Error('仅可追加一次行业选项');
-      const d=JSON.parse(fs.readFileSync(path.join(options.cwd,'industry.json'),'utf8'));
-      if (d.name!=='公司行业' || d.type!=='select' || d.multiple!==true || d.options?.length!==47) throw new Error('字段更新边界异常');
-      appended=true;
-    } else if (canary) {
-      if (!appended || submitted || args[0] !== '+record-batch-create' || args[6] !== '@create-0.json') throw new Error('试写操作被拒绝');
-      const payload = JSON.parse(fs.readFileSync(path.join(options.cwd,'create-0.json'),'utf8'));
-      if (Object.keys(payload).length!==1 || payload.create_records?.length!==1) throw new Error('试写只允许单行');
-      submitted=true;
-    }
     return runCli(['base', ...args], {...options, writer:true});
   }
-  if (cloudWriter && !(canary && args[0]==='+field-get') && !['+table-list','+field-list','+record-list','+record-get','+field-search-options'].includes(args[0])) {
+  if (cloudWriter && !['+table-list','+field-list','+record-list','+record-get','+field-search-options'].includes(args[0])) {
     throw new Error('总表任务不支持该操作');
   }
   return runCli(['base', ...args], options);
@@ -132,27 +114,10 @@ function runCli(args, options) {
   if (result.status !== 0) {
     let diagnostic = '';
     let apiCode;
-    if (canary && writer) {
-      const diagnosticText = [result.stderr,result.stdout].join(' ');
-      console.log(JSON.stringify({canary_denial:{field_write:args[1]==='+field-update',
-        requires_field_scope:diagnosticText.includes('base:field:update'),
-        permission_denied:/permission|forbidden|scope|权限|access.denied/i.test(diagnosticText)}}));
-    }
     for (const output of [result.stderr, result.stdout]) {
       try {
         const problem = JSON.parse(output)?.error;
         if (Number.isSafeInteger(problem?.code) && problem.code > 0) {
-          if (canary && writer) {
-            const info=JSON.stringify(problem);
-            const category=[
-              ['row_limit',/record.?exceed|(?:row|record)s?.{0,30}(?:exceed|limit|quota|maximum)|(?:limit|maximum|exceed).{0,30}(?:rows|records)|(?:记录数|行数).{0,12}(?:上限|限制|超出)/i],
-              ['options',/option.{0,30}(?:invalid|not.?exist|not.?found|unknown)|(?:invalid|unknown|missing).{0,25}option|选项.{0,10}(?:不存在|无效)/i],
-              ['permission',/permission|forbidden|access.denied|scope|权限/i],
-              ['quota',/quota|capacity|配额|容量/i],
-              ['field',/invalid.field|field.type|conversion|字段/i]
-            ].find(([,pattern])=>pattern.test(info))?.[0] || 'unclassified';
-            console.log(JSON.stringify({canary_error:{code:problem.code,category}}));
-          }
           apiCode = problem.code;
           diagnostic = ', API code ' + problem.code;
           break;
@@ -1065,107 +1030,6 @@ function runMaster(model,fields,primary,base,table,target,fullSource,options,max
     projected_rows:target.length+creates.length,unmatched_existing:target.length-existing.size,
     bound_source_rows:bound,missing_option_cells:missingCells,invalid_choices:invalidChoices,blocked}));
   if (unsafeMarkers) throw new Error('待确认删除数量超过保护阈值，未写入');
-  if (canary) {
-    const industry='公司行业';
-    if (!cloudWriter || !writeAllowed || model.cutoff!=='2026-10-02' ||
-        target.length!==5001 || existing.size!==target.length || creates.length!==5703 ||
-        markers.length || restored || changes.length || plannedLinks || invalidChoices || nonStringText ||
-        missingCells!==6 || optionGaps.size!==1 || targetOptions.get(industry)?.size!==46)
-      throw new Error('试写计划与审核快照不符');
-    const [gapField,label]=JSON.parse([...optionGaps][0]);
-    if (gapField!==industry || sourceOptions.get(industry).has(label)) throw new Error('行业选项缺口已变化');
-    const safe=creates.filter(({fields:v})=>
-      !parents.get(v[primary])?.length && ['公司','岗位','开始时间'].every(k=>nonEmpty(v[k])) &&
-      v[industry]?.includes(label) &&
-      fields.every(f=>!nonEmpty(v[f.name]) || (f.type==='select'
-        ? v[f.name].every(x=>targetOptions.get(f.name).has(x) || (f.name===industry && x===label))
-        : ['text','datetime'].includes(f.type) && typeof v[f.name]==='string')));
-    const candidate=safe.sort((a,b)=>Object.keys(b.fields).length-Object.keys(a.fields).length)[0];
-    if (!candidate) throw new Error('没有完整且选项匹配的候选岗位');
-    const key=candidate.fields[primary];
-    const field=fieldList(base,table.id,'target').find(f=>f.name===industry);
-    const fieldId=field.id || field.field_id;
-    if (!fieldId || !/^fld[a-zA-Z0-9_-]+$/.test(fieldId)) throw new Error('字段身份不明确');
-    const readIndustry=()=>{
-      const detail=requireOk(cli(['+field-get','--base-token',base,'--table-id',table.id,
-        '--field-id',fieldId,'--format','json'],{operation:'行业字段读取'}),'字段读取');
-      const d=detail.field ?? detail;
-      const allowed=['name','id','field_id','type','multiple','primary','is_primary','default_value','options','description'];
-      if (d.name!==industry || d.type!=='select' || d.multiple!==true || d.primary || d.is_primary ||
-          (d.id || d.field_id)!==fieldId || nonEmpty(d.description) || nonEmpty(d.default_value) ||
-          !Array.isArray(d.options) || Object.keys(d).some(k=>!allowed.includes(k)) ||
-          d.options.some(o=>!o.name || !o.hue || !o.lightness || Object.keys(o).some(k=>!['name','hue','lightness'].includes(k))))
-        {
-          console.log(JSON.stringify({canary_shape:{id_match:(d.id || d.field_id)===fieldId,
-            option_ids:d.options?.some(o=>!!o.id),extra_option_keys:d.options?.some(o=>Object.keys(o).some(k=>!['name','hue','lightness','id'].includes(k)))}}));
-          throw new Error('行业字段定义无法无损保留');
-        }
-      return d.options.map(({name,hue,lightness})=>({name,hue,lightness}));
-    };
-    const old=readIndustry();
-    const known=targetOptions.get(industry);
-    if (old.length!==known.size || new Set(old.map(o=>o.name)).size!==known.size ||
-        old.some(o=>!known.has(o.name)) || !label || label!==label.trim() || /[\x00-\x1f]/u.test(label) ||
-        label.length>100 || known.has(label)) throw new Error('追加条件不符');
-    const proposal={name:industry,type:'select',multiple:true,options:[...old,{name:label,hue:'Blue',lightness:'Lighter'}]};
-    fs.writeFileSync(path.join(scratch,'industry.json'),JSON.stringify(proposal),{mode:0o600,flag:'wx'});
-    checkInputs();
-    const current=tableInfo(base,table.id);
-    if (current.rev!==table.rev || current.count!==target.length || JSON.stringify(readIndustry())!==JSON.stringify(old))
-      throw new Error('总表或选项发生变化');
-    let accepted=false;
-    try {
-      const result=cli(['+field-update','--base-token',base,'--table-id',table.id,'--field-id',fieldId,
-        '--json','@industry.json','--yes','--format','json'],{cwd:scratch,operation:'追加行业选项'});
-      accepted=result?.ok===true;
-    } catch { /* Inspect the actual state without retrying even on failure. */ }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,6000);
-    const updated=readIndustry();
-    const preserved=JSON.stringify(updated.slice(0,old.length))===JSON.stringify(old);
-    const complete=JSON.stringify(updated)===JSON.stringify(proposal.options);
-    console.log(JSON.stringify({canary_field:{accepted,preserved,complete,before:old.length,after:updated.length}}));
-    const baseline=tableInfo(base,table.id);
-    const read=readAllRows(base,baseline,pageSize,'试写回读');
-    requireSourceSnapshot(base,table.id,baseline,read.rows,read.rev,'试写回读');
-    buildTargetIndex(read.rows);
-    const prior=inspect(read.rows);
-    if (read.rows.length!==existing.size || prior.size!==existing.size ||
-        [...existing].some(([k,row])=>prior.get(k)?.record_id!==row.record_id ||
-          JSON.stringify(prior.get(k)?.['父记录'])!==JSON.stringify(row['父记录'])))
-      throw new Error('行业核验发现其他变更');
-    console.log(JSON.stringify({canary_old_verified:prior.size}));
-    if (!accepted || !preserved || !complete) throw new Error('缺失行业选项未能确认追加，未写入岗位');
-    known.add(label);
-    if (!candidate.fields[industry].every(x=>known.has(x))) throw new Error('验证后选项仍然缺失');
-    console.log(JSON.stringify({canary_start:{before:target.length,eligible:safe.length,requested:1,missing_options:0}}));
-    checkInputs();
-    const now=tableInfo(base,table.id);
-    if (now.count!==target.length || now.rev!==baseline.rev) throw new Error('试写前总表发生变化');
-    let failed=false;
-    try { batchWrite('create',base,table.id,[candidate],scratch,'单行试写'); }
-    catch { failed=true; }
-    // No retries, even if the response was lost. Independently reconcile the full target.
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,9000);
-    const after=tableInfo(base,table.id);
-    const page=readAllRows(base,after,pageSize,'试写回读');
-    requireSourceSnapshot(base,table.id,after,page.rows,page.rev,'试写回读');
-    buildTargetIndex(page.rows);
-    const seen=inspect(page.rows);
-    const added=Number(seen.has(key));
-    if (seen.size!==target.length+added || page.rows.length!==seen.size ||
-        [...existing].some(([k,row])=>seen.get(k)?.record_id!==row.record_id ||
-          JSON.stringify(seen.get(k)?.['父记录'])!==JSON.stringify(row['父记录'])) ||
-        nonEmpty(seen.get(key)?.['父记录'])) throw new Error('试写回读存在计划外变化');
-    const postFields=fieldList(base,table.id,'target');
-    const post=readSelectOptionIndex(base,table.id,postFields);
-    const unchanged=post.size===targetOptions.size && [...targetOptions].every(([name,values])=>
-      post.get(name)?.size===values.size && [...values].every(v=>post.get(name).has(v)));
-    console.log(JSON.stringify({canary_result:{api_success:!failed,added,rows:seen.size,
-      old_verified:existing.size,options_unchanged:unchanged,updated:0,deleted:0}}));
-    if (!unchanged || failed || !added) throw new Error('试写未获完整成功回执，停止且不重试');
-    checkInputs();
-    return;
-  }
   if (apply && blocked) throw new Error('选择项缺失或字段不兼容，已在写入前停止');
   if (!apply) { console.log('master_plan=success writes=0'); return; }
   checkInputs();
@@ -1378,8 +1242,6 @@ async function main() {
       requireSourceSnapshot(targetBase, historyId, archiveBefore, archive.rows, archive.rev, '历史快照');
       if (master) {
         if (targetTableBefore.name !== '招聘岗位总表') throw new Error('目标名称与招聘岗位总表不符');
-        if (canary && (sourceTableBefore.name!=='秋招&春招汇总' || archiveBefore.name!=='招聘历史快照｜2026-09' ||
-            archive.rows.length!==8964 || sourceRead.rows.length!==16881 || schema.primaryName!=='同步主键')) throw new Error('试写基线不符');
         const {masterRows} = await import('./history.mjs');
         const model = masterRows(archive.rows,sourceRead.rows,targetRead.rows,schema.primaryName);
         console.log(JSON.stringify({master_snapshot:{
