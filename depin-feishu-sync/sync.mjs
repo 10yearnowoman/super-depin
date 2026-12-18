@@ -8,10 +8,12 @@ import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const master = args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
-const apply = args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
-const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && master && apply &&
+const pruneArchive = args.length === 1 && args[0] === '--prune-history';
+const apply = pruneArchive || args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
+const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && (master || pruneArchive) && apply &&
   (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
-   (process.env.GITHUB_EVENT_NAME === 'schedule' && process.env.GITHUB_REF === 'refs/heads/main')) && process.env.FEISHU_MASTER_REQUEST === 'import-master' &&
+   (process.env.GITHUB_EVENT_NAME === 'schedule' && process.env.GITHUB_REF === 'refs/heads/main' && !pruneArchive)) &&
+  process.env.FEISHU_MASTER_REQUEST === (pruneArchive ? 'prune-history' : 'import-master') &&
   process.env.GITHUB_REPOSITORY === '10yearnowoman/super-depin' &&
   ['refs/heads/main','refs/heads/cursor/feishu-history-check-dfad'].includes(process.env.GITHUB_REF) &&
   process.env.GITHUB_WORKFLOW_REF === `${process.env.GITHUB_REPOSITORY}/.github/workflows/feishu-sync.yml@${process.env.GITHUB_REF}`;
@@ -74,9 +76,10 @@ function cli(args, options = {}) {
     throw new Error('只读模式禁止写入');
   }
   const isMutation = ['+record-batch-create','+record-batch-update','+record-delete'].includes(args[0]);
+  if (pruneArchive && isMutation && (args[0] !== '+record-delete' || !cloudWriter)) throw new Error('历史清理仅支持手动删除');
   if (cloudWriter && isMutation) {
     if (args[1] !== '--base-token' || args[2] !== requiredEnv('TARGET_BASE_TOKEN') ||
-        args[3] !== '--table-id' || args[4] !== requiredEnv('TARGET_TABLE_ID')) {
+        args[3] !== '--table-id' || args[4] !== requiredEnv(pruneArchive ? 'FEISHU_HISTORY_TABLE_ID' : 'TARGET_TABLE_ID')) {
       throw new Error('写入目标与招聘岗位总表不符');
     }
     return runCli(['base', ...args], {...options, writer:true});
@@ -959,6 +962,58 @@ function requiredEnv(name) {
   return value;
 }
 
+function pruneHistory(base, id, pageSize, scratch) {
+  const name = '招聘历史快照｜2026-09';
+  function info() {
+    const table = tableInfo(base, id);
+    if (table.name !== name || !Number.isSafeInteger(table.rev)) throw new Error('历史表身份或版本不符');
+    return table;
+  }
+  function snapshot() {
+    const table = info();
+    const page = readAllRows(base, table, pageSize, name);
+    requireSourceSnapshot(base, id, table, page.rows, page.rev, name);
+    return {table, rows:page.rows};
+  }
+  const fields = fieldList(base, id, 'archive');
+  if (!fields.some(f => f.name === '开始时间' && ['text','datetime'].includes(f.type))) throw new Error('历史表缺少开始时间列');
+  const before = snapshot();
+  const keep = new Set(), remove = new Map();
+  const counts = {older:0, undated:0};
+  for (const row of before.rows) {
+    const key = row.record_id, reason = retention(row['开始时间']);
+    if (!key || keep.has(key) || remove.has(key) || reason === 'unrecognized') throw new Error('历史表日期或记录标识异常');
+    if (reason === 'keep') keep.add(key);
+    else {
+      remove.set(key, reason);
+      counts[reason]++;
+    }
+  }
+  console.log(JSON.stringify({archive_before:before.rows.length, archive_keep:keep.size, ...counts}));
+  if (keep.size !== 8964 || counts.older > 6003 || counts.undated > 7) throw new Error('历史表与已核对范围不符');
+  const ids = [...remove.keys()];
+  let previous = before.table;
+  for (let i = 0; i < ids.length; i += 200) {
+    const batch = ids.slice(i, i + 200);
+    const args = ['--base-token',base,'--table-id',id,'--json',JSON.stringify({record_id_list:batch})];
+    const manifest = cli(['+record-get',...args,'--format','ndjson','--output','prune.ndjson','--overwrite'], {cwd:scratch,operation:'复核历史记录'});
+    const rows = parseRowsFile(path.join(scratch,'prune.ndjson'));
+    const checked = new Set(rows.map(r => r.record_id));
+    if (manifest.table_id !== id || (manifest.rev != null && Number(manifest.rev) !== previous.rev) ||
+        rows.length !== batch.length || batch.some(k => !checked.has(k)) ||
+        rows.some(r => retention(r['开始时间']) !== remove.get(r.record_id))) throw new Error('待删历史记录发生变化');
+    if (info().rev !== previous.rev) throw new Error('历史表在删除前发生变化');
+    requireOk(cli(['+record-delete',...args,'--yes','--format','json'], {operation:'删除历史记录'}),'删除历史记录');
+    const next = info();
+    if (next.count !== previous.count - batch.length) throw new Error('删除后历史表行数与预期不符');
+    previous = next;
+  }
+  const after = snapshot();
+  if (after.rows.length !== keep.size || new Set(after.rows.map(r => r.record_id)).size !== keep.size ||
+      after.rows.some(r => !keep.has(r.record_id) || retention(r['开始时间']) !== 'keep')) throw new Error('历史表最终回读不符');
+  console.log(JSON.stringify({archive_verified:true, deleted:ids.length, remaining:after.rows.length}));
+}
+
 async function main() {
   loadEnv(path.join(ROOT, '.env'));
   const unlock = acquireLock();
@@ -988,6 +1043,13 @@ async function main() {
     if (!Number.isInteger(maxRows) || maxRows < 1) throw new Error('TARGET_MAX_ROWS 配置无效');
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 2000) throw new Error('PAGE_SIZE 配置必须为 1 至 2000 的整数');
 
+    if (pruneArchive) {
+      const historyId = requiredEnv('FEISHU_HISTORY_TABLE_ID');
+      if (!cloudWriter || historyId === targetTableId || historyId === sourceTableId) throw new Error('历史清理目标或执行身份不符');
+      scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'depin-history-'));
+      pruneHistory(targetBase, historyId, pageSize, scratch);
+      return;
+    }
     const sourceTableBefore = tableInfo(sourceBase, sourceTableId);
     let targetTableBefore = tableInfo(targetBase, targetTableId);
     for (const table of [sourceTableBefore, targetTableBefore]) {

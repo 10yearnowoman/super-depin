@@ -1,5 +1,5 @@
 name: Feishu hiring sync
-run-name: ${{ (github.event_name == 'schedule' || inputs.operation == 'import-master') && 'Import and verify recruitment master' || 'Read-only recruitment plan' }}
+run-name: ${{ inputs.operation == 'prune-history' && 'Delete old and undated September archive records' || (github.event_name == 'schedule' || inputs.operation == 'import-master') && 'Import and verify recruitment master' || 'Read-only recruitment plan' }}
 
 'on':
   schedule:
@@ -7,13 +7,14 @@ run-name: ${{ (github.event_name == 'schedule' || inputs.operation == 'import-ma
   workflow_dispatch:
     inputs:
       operation:
-        description: Select plan for a read-only run or import-master to write and verify
+        description: Select plan, master import, or date-based archive deletion
         type: choice
         required: false
         default: plan
         options:
           - plan
           - import-master
+          - prune-history
 
 permissions:
   contents: read
@@ -24,7 +25,7 @@ concurrency:
 
 jobs:
   plan:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation != 'import-master' && inputs.operation != 'prune-history' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -58,7 +59,7 @@ jobs:
           history-expected-rows: ${{ vars.FEISHU_HISTORY_EXPECTED_ROWS }}
           history-expected-cutoff: ${{ vars.FEISHU_HISTORY_EXPECTED_CUTOFF }}
   import-master:
-    if: ${{ (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'import-master' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
+    if: ${{ (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.operation == 'import-master' || inputs.operation == 'prune-history') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cursor/feishu-history-check-dfad')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     environment: feishu-master-write
@@ -78,6 +79,7 @@ jobs:
         with:
           probe-index: plan
           master-write: 'true'
+          prune-history: ${{ inputs.operation == 'prune-history' && 'true' || 'false' }}
           writer-app-id: ${{ secrets.FEISHU_WRITER_APP_ID }}
           writer-app-secret: ${{ secrets.FEISHU_WRITER_APP_SECRET }}
           source-base-token: ${{ secrets.SOURCE_BASE_TOKEN }}

@@ -29,25 +29,27 @@ test('local master entry point writes only the target, verifies source and archi
   fs.writeFileSync(state,JSON.stringify({arch:archive,src:live,dst:[{record_id:'recBlank'},{record_id:'recOld',公司:'已过期',开始时间:'2026-02-24'}]}));
   fs.writeFileSync(cli,`#!/usr/bin/env node
 const fs=require('node:fs'),file=${JSON.stringify(state)},state=JSON.parse(fs.readFileSync(file)),a=process.argv.slice(2),op=a[1],arg=k=>a[a.indexOf(k)+1],id=arg('--table-id');
+const pruning=fs.existsSync(file+'.prune');
+const writable=pruning?'arch':'dst';
 if(fs.existsSync(file+'.cloud')){
  const write=['+record-batch-create','+record-batch-update','+record-delete'].includes(op);
  if(arg('--as')!==(write?'bot':'user'))process.exit(91);
- if(write && (id!=='dst'||arg('--base-token')!=='dstbase'||process.env.TEST_TABLES||!process.env.LARKSUITE_CLI_CONFIG_DIR.endsWith('/feishu-master-writer/config')))process.exit(92);
+ if(write && (id!==writable||(pruning && op!=='+record-delete')||arg('--base-token')!=='dstbase'||process.env.TEST_TABLES||!process.env.LARKSUITE_CLI_CONFIG_DIR.endsWith('/feishu-master-writer/config')))process.exit(92);
 }
 const names=['公司','岗位','工作地点','招聘类型','开始时间','公告链接','投递链接','父记录'];
 const fields=names.map(name=>({name,id:name,type:({工作地点:'select',父记录:'link',开始时间:'datetime'})[name]||'text'}));
 const reply=data=>console.log(JSON.stringify({ok:true,data}));
-if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':id,rev:state[id].length,records_count:state[id].length}))});
+if(op==='+table-list')reply({tables:Object.keys(state).map(id=>({id,name:id==='dst'?'招聘岗位总表':pruning && id==='arch'?'招聘历史快照｜2026-09':id,rev:state[id].length,records_count:state[id].length}))});
 else if(op==='+field-list'){
  if(id==='dst')fields.push({name:'同步主键',type:'text',primary:true},{name:'源记录ID',type:'text'},{name:'同步状态',type:'text'});
  reply({fields,total:fields.length});
 }else if(op==='+field-search-options')reply({options:[{name:'北京'},{name:'上海'}],total:2});
-else if(op==='+record-get' && id==='dst'){
- const ids=JSON.parse(arg('--json')).record_id_list,subset=state.dst.filter(r=>ids.includes(r.record_id));
+else if(op==='+record-get' && id===writable){
+ const ids=JSON.parse(arg('--json')).record_id_list,subset=state[id].filter(r=>ids.includes(r.record_id));
  fs.writeFileSync(arg('--output'),subset.map(r=>JSON.stringify(r)).join('\\n'));
- console.log(JSON.stringify({rev:state.dst.length,table_id:id,records_count:subset.length}));
-}else if(op==='+record-delete' && id==='dst' && a.includes('--yes')){
- const ids=JSON.parse(arg('--json')).record_id_list;state.dst=state.dst.filter(r=>!ids.includes(r.record_id));
+ console.log(JSON.stringify({rev:state[id].length,table_id:id,records_count:subset.length}));
+}else if(op==='+record-delete' && id===writable && a.includes('--yes')){
+ const ids=JSON.parse(arg('--json')).record_id_list;state[id]=state[id].filter(r=>!ids.includes(r.record_id));
  fs.writeFileSync(file,JSON.stringify(state));reply({});
 }else if(op==='+record-list'){const rows=state[id];fs.writeFileSync('records.ndjson',rows.map(r=>JSON.stringify(r)).join('\\n'));console.log(JSON.stringify({rev:rows.length,table_id:id,records_count:rows.length,has_more:false}));}
 else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
@@ -113,6 +115,23 @@ else if((op==='+record-batch-create'||op==='+record-batch-update')&&id==='dst'){
   const pruned=run('--master-apply',scheduled);assert.equal(pruned.status,0,pruned.stderr);
   assert.equal(JSON.parse(fs.readFileSync(state)).dst.some(r=>r.公司==='丙'),false);
   const again=run('--master-apply',scheduled);assert.equal(again.status,0,again.stderr);assert.match(again.stdout,/"created":0/);
+  const beforePrune=JSON.parse(fs.readFileSync(state));
+  const kept=Array.from({length:8964},(_,i)=>({record_id:'keep'+i,开始时间:'2026-02-25'}));
+  beforePrune.arch=[...kept,{record_id:'old',开始时间:'2026-02-24'},{record_id:'missing'}];
+  const pruneEnv={...cloud,FEISHU_MASTER_REQUEST:'prune-history'};
+  fs.writeFileSync(state,JSON.stringify(beforePrune));
+  assert.notEqual(run('--prune-history',pruneEnv).status,0); // wrong display name
+  fs.writeFileSync(state+'.prune','1');
+  assert.notEqual(run('--prune-history',{...scheduled,FEISHU_MASTER_REQUEST:'prune-history'}).status,0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),beforePrune);
+  const cleanup=run('--prune-history',pruneEnv);
+  assert.equal(cleanup.status,0,cleanup.stderr);
+  assert.match(cleanup.stdout,/"archive_verified":true,"deleted":2,"remaining":8964/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(state)),{...beforePrune,arch:kept});
+  const repeated=run('--prune-history',pruneEnv);
+  assert.equal(repeated.status,0,repeated.stderr);
+  assert.match(repeated.stdout,/"archive_verified":true,"deleted":0/);
+
 });
 
 test('a unique job-specific application can anchor an updated announcement but a shared portal cannot',()=>{
