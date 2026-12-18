@@ -38,9 +38,6 @@ inputs:
   history-expected-cutoff:
     description: Expected latest archive start date
     default: ''
-  backfill-parent:
-    description: Single allowed preflight revision
-    default: ''
   prune-history:
     description: Delete old and undated rows only from the September archive
     default: 'false'
@@ -193,8 +190,7 @@ runs:
       if: ${{ steps.auth.outputs.ready == 'true' && inputs.probe-index == 'plan' && inputs.master-write == 'true' }}
       shell: bash
       env:
-        BACKFILL_PARENT: ${{ inputs.backfill-parent }}
-        FEISHU_MASTER_REQUEST: ${{ inputs.backfill-parent != '' && 'approved-create' || inputs.prune-history == 'true' && 'prune-history' || 'import-master' }}
+        FEISHU_MASTER_REQUEST: ${{ inputs.prune-history == 'true' && 'prune-history' || 'import-master' }}
         FEISHU_SYNC_WRITE_ENABLED: 'true'
         SOURCE_BASE_TOKEN: ${{ inputs.source-base-token }}
         SOURCE_TABLE_ID: ${{ inputs.source-table-id }}
@@ -204,12 +200,7 @@ runs:
         FEISHU_HISTORY_EXPECTED_ROWS: ${{ inputs.history-expected-rows }}
         FEISHU_HISTORY_EXPECTED_CUTOFF: ${{ inputs.history-expected-cutoff }}
       run: |
-        set -euo pipefail
-        if [[ "$GITHUB_EVENT_NAME" == push || -n "$BACKFILL_PARENT" ]]; then
-          [[ "$FEISHU_MASTER_REQUEST" == approved-create && "$GITHUB_EVENT_NAME" == push ]]
-          node depin-feishu-sync/sync.mjs --master-backfill
-          FEISHU_SYNC_WRITE_ENABLED=false node depin-feishu-sync/sync.mjs --master-plan
-        elif [[ "$FEISHU_MASTER_REQUEST" == prune-history ]]; then
+        if [[ "$FEISHU_MASTER_REQUEST" == prune-history ]]; then
           node depin-feishu-sync/sync.mjs --prune-history
         else
           node depin-feishu-sync/sync.mjs --master-apply

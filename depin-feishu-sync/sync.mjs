@@ -7,23 +7,18 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
-const backfill = args.length === 1 && args[0] === '--master-backfill';
-let submitted = 0;
-const master = backfill || args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
+const master = args.length === 1 && ['--master-plan','--master-apply'].includes(args[0]);
 const pruneArchive = args.length === 1 && args[0] === '--prune-history';
-const apply = backfill || pruneArchive || args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
+const apply = pruneArchive || args.length === 1 && ['--apply','--master-apply'].includes(args[0]);
 const cloudWriter = process.env.GITHUB_ACTIONS === 'true' && (master || pruneArchive) && apply &&
-  (backfill ? (process.env.GITHUB_EVENT_NAME === 'push' &&
-    process.env.GITHUB_RUN_ATTEMPT === '1' && process.env.GITHUB_REF === 'refs/heads/cursor/feishu-history-check-dfad' &&
-    process.env.BACKFILL_PARENT === '7835daca472de5a774559a0407ea389b5b1ac904') :
-   process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
+  (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
    (process.env.GITHUB_EVENT_NAME === 'schedule' && process.env.GITHUB_REF === 'refs/heads/main' && !pruneArchive)) &&
-  process.env.FEISHU_MASTER_REQUEST === (backfill ? 'approved-create' : pruneArchive ? 'prune-history' : 'import-master') &&
+  process.env.FEISHU_MASTER_REQUEST === (pruneArchive ? 'prune-history' : 'import-master') &&
   process.env.GITHUB_REPOSITORY === '10yearnowoman/super-depin' &&
   ['refs/heads/main','refs/heads/cursor/feishu-history-check-dfad'].includes(process.env.GITHUB_REF) &&
   process.env.GITHUB_WORKFLOW_REF === `${process.env.GITHUB_REPOSITORY}/.github/workflows/feishu-sync.yml@${process.env.GITHUB_REF}`;
 const writeAllowed = apply && process.env.FEISHU_SYNC_WRITE_ENABLED === 'true' &&
-  ((!backfill && process.env.GITHUB_ACTIONS !== 'true') || cloudWriter);
+  (process.env.GITHUB_ACTIONS !== 'true' || cloudWriter);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = path.join(ROOT, 'logs', 'sync.jsonl');
 const LOCK_PATH = path.join(ROOT, '.sync.lock');
@@ -87,15 +82,6 @@ function cli(args, options = {}) {
     if (args[1] !== '--base-token' || args[2] !== requiredEnv('TARGET_BASE_TOKEN') ||
         args[3] !== '--table-id' || args[4] !== requiredEnv(pruneArchive ? 'FEISHU_HISTORY_TABLE_ID' : 'TARGET_TABLE_ID')) {
       throw new Error('写入目标与招聘岗位总表不符');
-    }
-    if (backfill) {
-      if (args[0]!=='+record-batch-create' || args[6]!=='@create-0.json') throw new Error('补录仅可新增');
-      const payload=JSON.parse(fs.readFileSync(path.join(options.cwd,'create-0.json'),'utf8'));
-      const rows=payload.create_records;
-      if (Object.keys(payload).length!==1 || !Array.isArray(rows) || rows.length<1 || rows.length>200 ||
-          submitted+rows.length>5728 || rows.some(v=>!v['同步主键'] || !['正常','历史归档'].includes(v['同步状态'])))
-        throw new Error('超出补录范围');
-      submitted+=rows.length;
     }
     return runCli(['base', ...args], {...options, writer:true});
   }
@@ -699,10 +685,10 @@ function batchWrite(operation, baseToken, tableId, items, scratch, progressName,
       args = ['+record-batch-update', '--base-token', baseToken, '--table-id', tableId, '--json', `@${path.basename(file)}`, '--format', 'json'];
     }
     const response = cli(args, { cwd: scratch, operation: `${progressName} 批量写入` });
-    const receipt = requireOk(response, `${progressName}批量写入`);
+    requireOk(response, `${progressName}批量写入`);
     done += batch.length;
     if (onProgress) onProgress(done);
-    if (afterBatch) afterBatch(batch, receipt);
+    if (afterBatch) afterBatch(batch);
     console.log(`${progressName}：已处理 ${done}/${items.length}`);
     try { fs.unlinkSync(file); } catch {}
   }
@@ -840,7 +826,7 @@ function sameMasterCell(wanted, actual, field) {
   return normalize(wanted) === normalize(actual);
 }
 
-async function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs,targetOptions,sourceOptions) {
+function runMaster(model,fields,primary,base,table,target,fullSource,options,maxRows,pageSize,scratch,checkInputs,targetOptions,sourceOptions) {
   const expected = new Map(), aliases = new Map();
   for (const entry of model.records) {
     const values = {[primary]:entry.key, 同步状态:entry.source ? '正常' : '历史归档'};
@@ -1044,101 +1030,6 @@ async function runMaster(model,fields,primary,base,table,target,fullSource,optio
     projected_rows:target.length+creates.length,unmatched_existing:target.length-existing.size,
     bound_source_rows:bound,missing_option_cells:missingCells,invalid_choices:invalidChoices,blocked}));
   if (unsafeMarkers) throw new Error('待确认删除数量超过保护阈值，未写入');
-  if (backfill) {
-    if (!cloudWriter || !writeAllowed || blocked || model.cutoff!=='2026-10-02' ||
-        existing.size!==target.length || target.length<5002 || target.length>10730 ||
-        expected.size!==10730 || creates.length!==10730-target.length || creates.length>5728 ||
-        markers.length || changes.length || restored || plannedLinks || protectedKeys.size ||
-        [...parents.values()].some(ids=>ids.length) ||
-        creates.some(({fields:v})=>fields.some(f=>f.type==='text' && nonEmpty(v[f.name]) && typeof v[f.name]!=='string')))
-      throw new Error('补录与审核范围不符，停止写入');
-    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-    async function read(fn) {
-      for (let i=0;;i++) {
-        try { return fn(); } catch (err) {
-          if (i>=4 || ![429,500,502,503,504].includes(err.apiCode)) throw err;
-          await wait(1000 * 2**i);
-        }
-      }
-    }
-    const info=()=>{
-      const t=tableInfo(base,table.id);
-      if (t.name!==table.name || !Number.isSafeInteger(t.rev) || !Number.isSafeInteger(t.count)) throw new Error('总表身份或修订号异常');
-      return t;
-    };
-    const verified=new Map([...existing].map(([k,v])=>[k,v.record_id]));
-    const usedIds=new Set(verified.values());
-    function fullCheck(current) {
-      const page=readAllRows(base,current,pageSize,'补录核验');
-      requireSourceSnapshot(base,table.id,current,page.rows,page.rev,'补录核验');
-      buildTargetIndex(page.rows);
-      const seen=inspect(page.rows);
-      if (seen.size!==page.rows.length || [...verified].some(([k,id])=>seen.get(k)?.record_id!==id) ||
-          page.rows.some(row=>nonEmpty(row['父记录']))) throw new Error('目标表存在计划外变更');
-      return seen;
-    }
-    let previous=table, batches=0;
-    for (let i=0;i<creates.length;i+=200) {
-      const batch=creates.slice(i,i+200);
-      const keys=batch.map(row=>row.fields[primary]);
-      if (keys.some(k=>!k || verified.has(k)) || new Set(keys).size!==batch.length) throw new Error('本批次主键重复');
-      const count=previous.count+batch.length;
-      await read(checkInputs);
-      const current=await read(info);
-      if (current.count!==previous.count || current.rev!==previous.rev) throw new Error('补录前总表发生变化');
-      let receipt;
-      try {
-        batchWrite('create',base,table.id,batch,scratch,'岗位补录',(_,data)=>{receipt=data;});
-      } catch (err) {
-        await wait(5000);
-        const state=await read(info);
-        const seen=await read(()=>fullCheck(state));
-        console.log(JSON.stringify({backfill_error:{api_code:err.apiCode||null,batch:batches+1,
-          requested:keys.length,observed:keys.filter(k=>seen.has(k)).length,total:seen.size}}));
-        throw new Error('写入未获完整回执，已回读并停止，不重发');
-      }
-      let next;
-      for (const ms of [1000,1500,3000,6000,12000,20000]) {
-        await wait(ms);
-        next=await read(info);
-        if (next.count===count && next.rev!==previous.rev) break;
-        if (next.count>count || next.count<previous.count) throw new Error('总表行数发生计划外变化');
-      }
-      if (next.count!==count || next.rev===previous.rev) throw new Error('本批次尚未确认，停止后续写入');
-      const ids=receipt?.record_id_list ?? receipt?.record_ids;
-      let seen, mode='full';
-      if (Array.isArray(ids) && ids.length===keys.length && ids.every(v=>typeof v==='string' && v) &&
-          new Set(ids).size===keys.length && ids.every(id=>!usedIds.has(id))) {
-        const manifest=await read(()=>cli(['+record-get','--base-token',base,'--table-id',table.id,
-          '--json',JSON.stringify({record_id_list:ids}),'--format','ndjson','--output','batch.ndjson','--overwrite'],
-          {cwd:scratch,operation:'复核补录记录'}));
-        const rows=parseRowsFile(path.join(scratch,'batch.ndjson'));
-        const {byRecordId}=buildTargetIndex(rows);
-        if (manifest.table_id!==table.id || (manifest.rev!=null && Number(manifest.rev)!==next.rev) ||
-            rows.length!==ids.length || ids.some(id=>!byRecordId.has(id))) throw new Error('批次回读清单不符');
-        seen=inspect(rows);
-        mode='ids';
-      } else {
-        seen=await read(()=>fullCheck(next));
-      }
-      if (seen.size!==(mode==='full'?count:keys.length)) throw new Error('批次回读数量不符');
-      for (const key of keys) {
-        const row=seen.get(key);
-        if (!row || usedIds.has(row.record_id) || nonEmpty(row['父记录'])) throw new Error('补录记录或关联核对失败');
-        verified.set(key,row.record_id);
-        usedIds.add(row.record_id);
-      }
-      previous=next;
-      console.log(JSON.stringify({backfill_batch:++batches,readback:mode,verified:keys.length,cumulative:verified.size}));
-    }
-    const final=await read(info);
-    if (final.rev!==previous.rev || final.count!==expected.size || verified.size!==expected.size ||
-        (await read(()=>fullCheck(final))).size!==expected.size) throw new Error('最终全量核验失败');
-    await read(checkInputs);
-    console.log(JSON.stringify({backfill_verified:true,batches,created:creates.length,existing:existing.size,
-      verified_total_rows:verified.size,updated:0,deleted:0,deletion_marked:0}));
-    return;
-  }
   if (apply && blocked) throw new Error('选择项缺失或字段不兼容，已在写入前停止');
   if (!apply) { console.log('master_plan=success writes=0'); return; }
   checkInputs();
@@ -1351,8 +1242,6 @@ async function main() {
       requireSourceSnapshot(targetBase, historyId, archiveBefore, archive.rows, archive.rev, '历史快照');
       if (master) {
         if (targetTableBefore.name !== '招聘岗位总表') throw new Error('目标名称与招聘岗位总表不符');
-        if (backfill && (sourceTableBefore.name!=='秋招&春招汇总' || archiveBefore.name!=='招聘历史快照｜2026-09' ||
-            archive.rows.length!==8964 || sourceRead.rows.length!==16908 || schema.primaryName!=='同步主键')) throw new Error('补录基线已变化');
         const {masterRows} = await import('./history.mjs');
         const model = masterRows(archive.rows,sourceRead.rows,targetRead.rows,schema.primaryName);
         console.log(JSON.stringify({master_snapshot:{
@@ -1381,7 +1270,7 @@ async function main() {
           choices.set(field, archiveChoiceReader(field, [...labels, ...targetOptions.get(field)],
             archive.rows, sourceRead.rows, targetRead.rows));
         }
-        await runMaster(model,sourceFields,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
+        runMaster(model,sourceFields,schema.primaryName,targetBase,targetTableBefore,targetRead.rows,
           fullSource,choices,maxRows,pageSize,scratch,snap,targetOptions,sourceOptions);
         return;
       }
