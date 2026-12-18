@@ -8,7 +8,7 @@
 2. 在私有 Linux 会话中使用下方 bootstrap.sh 生成双目录加密包。遗失初代密钥时按下方 V2 迁移步骤操作。检查目录不含无关文件。将密文的 Base64 值安全配置到 LARK_AUTH_STATE_BLOB_V2，最长 49152 字符。密钥 LARK_AUTH_STATE_KEY_V2 必须是匹配的 64 位十六进制值。凭据、密文、密钥和招聘数据不得提交或输出。配置 SOURCE_BASE_TOKEN 和 SOURCE_TABLE_ID。
 3. 在 main 手动运行 feishu-auth-probe.yml。首次或重新授权时，使用新生成的 BLOB 并显式选择 bootstrap。常规运行不要选择。第一个 Runner 读取至多 10 行，第二、三个必须精确命中本次尝试上一台保存的缓存。失败后重跑整个探头，不能只重跑后半段。push 成功仅代表配置格式检查。
 4. 配置 TARGET_BASE_TOKEN 和 TARGET_TABLE_ID。手动运行 main 上的 feishu-sync.yml，核对计划、删除量、关联、选项、容量及 blocked。目标主字段必须是明确标注的专用文本字段，不能与源字段同名。源记录ID、同步状态为保留文本字段。只支持父记录自关联。读取权限不证明写入权限。
-5. 如需每小时第 17 分钟执行只读计划，将仓库变量 FEISHU_PLAN_SCHEDULE_ENABLED 设为 true。默认关闭。当前版本没有云端写入入口。
+5. 调度为每天一次，北京时间 03:17，对应 UTC cron `17 19 * * *`。手动 workflow_dispatch 保留。每日只读预检仍要另将仓库变量 FEISHU_PLAN_SCHEDULE_ENABLED 设为 true，默认不启用。当前版本没有云端写入入口，每日正式写入未启用。
 
 两个工作流串行使用同一身份的 v4 加密缓存。旧 v1 至 v3 缓存不自动导入。缓存可能被清理，初始 BLOB 可能因刷新轮换失效。缺失、损坏或撤销时停止，检查授权并按需重新授权。不能将三次短时读取作为实际续期证据。必须另行验证刷新后跨 Runner 恢复、保存失败告警和灾难恢复。
 
