@@ -2,6 +2,7 @@ import { brief } from '../career-knowledge/brief.mjs'
 import { AssessmentError, normalizeAccessCode, accessCodeDigest } from './store.mjs'
 import { buildCareerReport, composeMaterials } from '../career-knowledge/report.mjs'
 import { requestConsultation } from '../career-knowledge/deliver.mjs'
+import { buildPresentation, normalizePresentation } from './presentation.mjs'
 
 function valid(condition) {
   if (!condition) throw new AssessmentError('invalid_request', 400)
@@ -48,7 +49,7 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
     const record = await resolve(code)
     id = await accessCodeDigest(code, secret)
     const draft = { profile: readProfile(record.profile), notes: '', duration: '30', script: '', approved: false,
-      ...composeMaterials(buildCareerReport(record), null, {}), edits: {}, source: '' }
+      ...composeMaterials(buildCareerReport(record), null, {}), presentation:buildPresentation(record.profile,record.result.scores), edits: {}, source: '' }
     const original = { profile: record.profile, answers: record.answers, result: record.result,
       instrument_version: record.instrument_version, submitted_at: record.submitted_at }
     await db.prepare('INSERT INTO assessment_delivery (id,record_cipher,summary_cipher,draft_cipher,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING')
@@ -68,6 +69,8 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
   }
   const versions = async () => (await db.prepare('SELECT revision,published_at FROM assessment_delivery_versions WHERE id=? ORDER BY revision DESC').bind(id).all()).results
   previous.legacy ??= !previous.edits
+  // Existing live drafts receive a presentation lazily; archived versions above remain intact.
+  previous.presentation ??= buildPresentation(previous.profile,record.result.scores)
   if (action === 'open' || action === 'unlock') return { id, revision: row.revision, record, draft: previous, prep:preparation(previous), versions: await versions() }
 
   valid(['save','generate','append','rewrite','continue','approve','shorter','warmer','professional'].includes(action))
@@ -93,7 +96,12 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
     pending: previous.pending, replies:previous.replies || [],
     legacy: action !== 'generate' && previous.legacy,
     profile, notes, duration, sections, edits, source:previous.source, approved:action === 'approve',
-    script, mode:previous.mode, coach:previous.coach, slides:previous.slides,
+    script, mode:previous.mode, coach:previous.coach, slides:previous.slides, presentation:previous.presentation,
+  }
+  if (input.presentation !== undefined) {
+    const presentation = normalizePresentation(input.presentation)
+    valid(presentation)
+    draft.presentation = presentation
   }
   if (input.slides !== undefined) {
     valid(Array.isArray(input.slides) && input.slides.length <= 100)
@@ -148,6 +156,7 @@ export async function deliveryRequest(body, { db, cipher, secret, resolve, gener
     if (generateAll) {
       Object.assign(draft, composeMaterials(report, result.materials, edits))
       draft.source = report.source
+      draft.presentation = buildPresentation(profile,record.result.scores)
     }
   }
   const revision = row.revision + 1

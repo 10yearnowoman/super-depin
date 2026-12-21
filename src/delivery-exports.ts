@@ -95,6 +95,7 @@ async function pdf(draft:Draft,name:string) {
 
 export async function exportFile(draft:Draft,kind:ExportKind) {
   const name=draft.profile.name.replace(/[\\/:*?"<>|]/g,'_')+'-职业规划'
+  if(kind==='PPTX'&&draft.presentation){const {exportEditablePresentation}=await import('./presentation/export');return exportEditablePresentation(draft.presentation,name)}
   if(kind==='PPTX')return presentation(draft,name)
   if(kind==='PDF')return pdf(draft,name)
   const url=URL.createObjectURL(new Blob(['\uFEFF',draft.script],{type:'text/plain;charset=utf-8'}))

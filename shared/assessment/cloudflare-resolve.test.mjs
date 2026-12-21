@@ -152,6 +152,8 @@ describe('teacher delivery archive', () => {
     expect((await post(update(a, 'save'))).status).toBe(409)
     const refined = await success(update(generated, 'shorter'))
     expect(refined.draft.slides).toEqual(generated.draft.slides)
+    expect(refined.draft.presentation).toEqual(generated.draft.presentation)
+    expect(refined.draft.presentation.pages).toHaveLength(9)
     refined.draft.script = '租房预算 2000 元，先不谈购买。'
     refined.draft.sections[5].body = '299 元的预算怎么安排？'
     const approved = await success(update(refined, 'approve'))
@@ -160,8 +162,10 @@ describe('teacher delivery archive', () => {
     const edited = structuredClone(approved.draft)
     edited.profile.question = '软件开发和机械设计，我该怎么取舍'
     edited.sections.at(-1).body = '本周五带上课程作品和同学的反馈。'
+    edited.presentation.pages[0].title = '学生自定义封面'
     const saved = await success(update(approved, 'save', {draft:edited}))
     expect(saved.draft.approved).toBe(false)
+    expect(saved.draft.presentation.pages[0].title).toBe(edited.presentation.pages[0].title)
     expect(saved.draft.script).toBe(refined.draft.script)
     expect(saved.record.profile.question).toContain('校园媒体')
     expect(saved.draft.sections.at(-1).body).toBe(edited.sections.at(-1).body)
@@ -213,6 +217,8 @@ describe('teacher delivery archive', () => {
       const live = await success(update(rewrite,'continue',{start:9,answer:'我更喜欢做采访'}))
       expect(live.draft.script.slice(0,9)).toBe(rewrite.draft.script.slice(0,9))
       expect(live.draft.slides).toEqual(full.draft.slides)
+      expect(live.draft.presentation).toEqual(full.draft.presentation)
+      expect(middle.draft.presentation).toEqual(opening.draft.presentation)
       const message = JSON.parse(sent.at(-1).messages[1].content)
       expect(message.form.context).toBe(rewrite.draft.script.slice(0,9))
       expect(message.form.answer).toBe('我更喜欢做采访')

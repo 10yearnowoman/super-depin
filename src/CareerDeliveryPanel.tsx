@@ -6,6 +6,9 @@ import questionBank from '../assessment/student-source/questions.server.json'
 import { buildAssessmentReport, type AssessmentReport } from '../shared/assessment/report-model.mjs'
 import ReportView from './assessment-report/ReportView'
 import { downloadAssessmentPdf } from './assessment-report/export-pdf'
+import type { Presentation } from '../shared/assessment/presentation.mjs'
+import { PresentationView } from './presentation/PresentationView'
+import { labelsFor } from './presentation/layout'
 
 export type AssessmentCareerContext = {
   basicSituation: string
@@ -130,6 +133,7 @@ export type Draft = {
   profile:Profile; duration:'25'|'30'; notes:string; script:string; mode?:string
   sections:Array<{id:string; title:string; body:string}>; approved:boolean; source:string
   slides?:Array<{title:string;body:string}>
+  presentation?:Presentation
   coach?:string
   pending?: "roles"|"paths"
   replies?:string[]
@@ -216,11 +220,12 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
     if(!report||pdfLock.current)return
     pdfLock.current=true;setPdfBusy(true)
     try{await downloadAssessmentPdf(report)}
-    catch{setError('测评报告下载失败，请重试。')}
+    catch(error){setError(error instanceof Error&&error.message==='assessment_pdf_unsupported_character'?'测评报告包含当前字体不支持的字符，请联系老师处理。':'测评报告下载失败，请重试。')}
     finally{pdfLock.current=false;setPdfBusy(false)}
   }
   const approved = !!draft?.approved && !dirty
   const pages = draft && panel === panels[3] ? slidePages(draft) : []
+  const visualPages = draft?.presentation?.pages
   useEffect(()=>{
     setEditing(dirty || !!busy)
     if (!dirty && !busy) return
@@ -276,7 +281,7 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
         setPast({revision:Number(extras.revision),draft:old.draft})
         return
       }
-      const input = draft && {profile:draft.profile,notes:draft.notes,duration:draft.duration,sections:draft.sections,slides:draft.slides,script:draft.script}
+      const input = draft && {profile:draft.profile,notes:draft.notes,duration:draft.duration,sections:draft.sections,slides:draft.slides,presentation:draft.presentation,script:draft.script}
       let next = await request<FileState>({action,id:file?.id,revision:file?.revision,draft:input,staged:action==='generate',...extras})
       while((action==='generate'||action==='append') && next.draft.pending){
         setFile(next);setDirty(false);setStale(false);setSlide(0);setPast(null)
@@ -361,12 +366,16 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
           </label>)}</article>
         </Tabs.Content>
         <Tabs.Content value={panels[3]}>
-          {pages[slide] && <div className="slide"><strong>得聘　职业规划</strong><h2>{pages[slide].title}</h2><p>{pages[slide].body}</p></div>}
-          {pages[slide] && <details key={slide}><summary>编辑本页</summary>
+          {visualPages?.[slide] ? <PresentationView page={visualPages[slide]}/> : pages[slide] && <div className="slide"><strong>得聘　职业规划</strong><h2>{pages[slide].title}</h2><p>{pages[slide].body}</p></div>}
+          {visualPages?.[slide] && draft.presentation ? <details key={slide}><summary>编辑本页</summary>
+            <label>标题<input aria-label="本页标题" maxLength={250} value={visualPages[slide].title} onChange={e=>edit({presentation:{...draft.presentation!,pages:visualPages.map((page,i)=>i===slide?{...page,title:e.target.value}:page)}})}/></label>
+            <label>副标题<input aria-label="本页副标题" maxLength={350} value={visualPages[slide].subtitle} onChange={e=>edit({presentation:{...draft.presentation!,pages:visualPages.map((page,i)=>i===slide?{...page,subtitle:e.target.value}:page)}})}/></label>
+            {visualPages[slide].rows.map((row,j)=><div className="fields" key={j}>{row.map((cell,k)=><label key={k}>{labelsFor(visualPages[slide].id,j)[k]||'内容'}<textarea rows={2} maxLength={600} value={cell} readOnly={visualPages[slide].id==='scores'&&k>0&&k%2===0} onChange={e=>edit({presentation:{...draft.presentation!,pages:visualPages.map((page,i)=>i!==slide?page:{...page,rows:page.rows.map((r,n)=>n!==j?r:r.map((value,m)=>m===k?e.target.value:value))})}})}/></label>)}</div>)}
+          </details> : pages[slide] && <details key={slide}><summary>编辑本页</summary>
             <input aria-label="本页标题" value={pages[slide].title} onChange={e=>edit({slides:pages.map((page,i)=>i===slide?{...page,title:e.target.value}:page)})}/>
             <textarea aria-label="本页正文" value={pages[slide].body} onChange={e=>edit({slides:pages.map((page,i)=>i===slide?{...page,body:e.target.value}:page)})}/>
           </details>}
-          <div className="pager"><button disabled={!slide} onClick={()=>setSlide(slide-1)}>上一页</button>{slide+1} / {pages.length}<button disabled={slide+1>=pages.length} onClick={()=>setSlide(slide+1)}>下一页</button></div>
+          <div className="pager"><button disabled={!slide} onClick={()=>setSlide(slide-1)}>上一页</button>{slide+1} / {visualPages?.length||pages.length}<button disabled={slide+1>=(visualPages?.length||pages.length)} onClick={()=>setSlide(slide+1)}>下一页</button></div>
         </Tabs.Content>
         <Tabs.Content value={panels[4]}>
           <div className="spread"><div className="row">{(['25','30'] as const).map(d=>
@@ -437,7 +446,7 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
     </section>
     {!!file.versions.length && <details className="card versions"><summary>历史交付 · {file.versions.length}</summary>
       {file.versions.map(v=><button key={v.revision} disabled={!!busy} onClick={()=>void run('version',{revision:v.revision})}>版本 {v.revision}　{new Date(v.published_at).toLocaleString('zh-CN')}</button>)}
-      {past && <div className="row"><span>版本 {past.revision}</span><Downloads draft={past.draft} fail={setError}/><button aria-label="关闭历史下载" onClick={()=>setPast(null)}><X size={16}/></button></div>}
+      {past && <div className="row"><span>版本 {past.revision}</span><Downloads draft={past.draft} fail={setError} currentReport={past.draft.presentation?{available:!!report,busy:pdfBusy,download:downloadReport}:undefined}/><button aria-label="关闭历史下载" onClick={()=>setPast(null)}><X size={16}/></button></div>}
     </details>}
   </main>
 }

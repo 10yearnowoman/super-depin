@@ -1,11 +1,10 @@
 import type { AssessmentReport, ReportDimension, ReportGroup } from '../../shared/assessment/report-model.mjs'
 import { LOGO_URL } from './assets'
+import { Painter, S, installFonts, type Alignment } from './pdf-painter'
 
-// Keep the existing jsPDF + Canvas export strategy; all rendering is local.
-// Canvas is reused for all four pages and released after export.
+// A版布局、尺寸与文本原样保留；仅替换绘制后端。Logo 之外均为原生 PDF 对象。
 const W=827, H=1169, M=46, INNER=W-2*M, BOTTOM=H-40
 const TEXT='#1a1a18', SECONDARY='#565852', RULE='#e5e6e2'
-const FONT='"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif'
 const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))
 
 function bounded<T>(promise:PromiseLike<T>, ms:number, message:string):Promise<T> {
@@ -15,20 +14,16 @@ function bounded<T>(promise:PromiseLike<T>, ms:number, message:string):Promise<T
   })
 }
 
-function font(ctx:CanvasRenderingContext2D,size:number,weight=400) {
-  ctx.font=weight+' '+size+'px '+FONT
-}
 // Treat score decimals (including their unit) as one token so 83.3 never
 // breaks across lines in a Chinese paragraph.
 const tokens=(value:string)=>value.match(/\d+(?:\.\d+)?(?: ?分)?|[^\d]/gu)??[]
-function lines(ctx:CanvasRenderingContext2D,value:string,width:number,size:number,weight=400):string[] {
-  font(ctx,size,weight)
+function lines(ctx:Painter,value:string,width:number,size:number,weight=400):string[] {
   const result:string[]=[]
   for(const paragraph of value.replace(/\r\n?/g,'\n').split('\n')) {
     let line=''
     // Never loop on characters wider than a column; input lengths are bounded.
     for(const ch of tokens(paragraph)) {
-      if(line && ctx.measureText(line+ch).width>width){
+      if(line && ctx.measure(line+ch,size,weight)>width){
         // Keep Chinese closing punctuation with preceding text and opening
         // punctuation with the following text instead of orphaning a glyph.
         const chars=tokens(line)
@@ -44,36 +39,36 @@ function lines(ctx:CanvasRenderingContext2D,value:string,width:number,size:numbe
   }
   return result
 }
-function text(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,size:number,weight=400,color=TEXT,align:CanvasTextAlign='left') {
-  font(ctx,size,weight);ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='top';ctx.fillText(value,x,y)
+function text(ctx:Painter,value:string,x:number,y:number,size:number,weight=400,color=TEXT,align:Alignment='left') {
+  ctx.draw(value,x,y,size,weight,color,align)
 }
-function paragraph(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number,size:number,leading:number,weight=400,color=TEXT) {
+function paragraph(ctx:Painter,value:string,x:number,y:number,width:number,size:number,leading:number,weight=400,color=TEXT) {
   const rows=lines(ctx,value,width,size,weight)
   rows.forEach((line,i)=>text(ctx,line,x,y+i*leading,size,weight,color))
   return y+rows.length*leading
 }
-function box(ctx:CanvasRenderingContext2D,x:number,y:number,w:number,h:number,r:number,color:string) {
-  ctx.fillStyle=color
-  if(typeof ctx.roundRect==='function'){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
-  else ctx.fillRect(x,y,w,h)
+function opaque(color:string){
+  if(color.length!==9)return color
+  const alpha=parseInt(color.slice(7),16)/255
+  return '#'+[1,3,5].map(i=>Math.round(parseInt(color.slice(i,i+2),16)*alpha+255*(1-alpha)).toString(16).padStart(2,'0')).join('')
 }
-function rule(ctx:CanvasRenderingContext2D,x:number,y:number,w:number,color=RULE) {
-  ctx.fillStyle=color;ctx.fillRect(x,y,w,1)
+function box(ctx:Painter,x:number,y:number,w:number,h:number,r:number,color:string) {
+  if(w<=0||h<=0)return
+  ctx.operations.push(doc=>{doc.setFillColor(opaque(color));const radius=Math.min(r,w/2,h/2)*S;if(radius>0)doc.roundedRect(x*S,y*S,w*S,h*S,radius,radius,'F');else doc.rect(x*S,y*S,w*S,h*S,'F')})
 }
-function header(ctx:CanvasRenderingContext2D,logo:HTMLImageElement,overview=false) {
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H)
-  // Exact crop from the supplied square logo, keeping the original artwork.
-  ctx.drawImage(logo,123,814,1809,419,M,43,150,150*419/1809)
+function rule(ctx:Painter,x:number,y:number,w:number,color=RULE) {box(ctx,x,y,w,1,0,color)}
+function header(ctx:Painter,logo:string,overview=false) {
+  ctx.operations.push(doc=>doc.addImage(logo,'PNG',M*S,43*S,150*S,150*419/1809*S,'depin-logo'))
   text(ctx,overview?'个人测评报告':'职业发展测评报告',W-M,54,12,400,SECONDARY,'right')
   return 115
 }
-function meter(ctx:CanvasRenderingContext2D,x:number,y:number,w:number,score:number,accent:string,h=7) {
+function meter(ctx:Painter,x:number,y:number,w:number,score:number,accent:string,h=7) {
   box(ctx,x,y,w,h,h/2,RULE)
   if(score>0)box(ctx,x,y,w*score/100,h,h/2,accent)
-  ctx.fillStyle='#26262625';ctx.fillRect(x+w/2,y,1,h)
+  box(ctx,x+w/2,y,1,h,0,'#c8ccc6')
 }
 
-function overview(ctx:CanvasRenderingContext2D,report:AssessmentReport,logo:HTMLImageElement,compact=false) {
+function overview(ctx:Painter,report:AssessmentReport,logo:string,compact=false) {
   let y=header(ctx,logo,true)
   text(ctx,'职业发展测评报告',M,y,49,700);y+=69
   text(ctx,'职业兴趣 · 人格特质 · 工作价值取向',M,y,16,400,SECONDARY);y+=39
@@ -121,7 +116,7 @@ function overview(ctx:CanvasRenderingContext2D,report:AssessmentReport,logo:HTML
   return y-13
 }
 
-function detail(ctx:CanvasRenderingContext2D,group:ReportGroup,logo:HTMLImageElement,compact:number) {
+function detail(ctx:Painter,group:ReportGroup,logo:string,compact:number) {
   let y=header(ctx,logo)
   text(ctx,group.model,M,y,14,550,SECONDARY);y+=27
   text(ctx,group.title,M,y,38,700)
@@ -168,44 +163,28 @@ async function loadLogo() {
     image.onerror=()=>reject(new Error('assessment_logo_load_failed'))
     image.src=LOGO_URL
   }),8000,'assessment_logo_timeout')
-  return image
+  const canvas=document.createElement('canvas');canvas.width=360;canvas.height=84
+  try{const ctx=canvas.getContext('2d');if(!ctx)throw new Error('assessment_logo_canvas_failed');ctx.drawImage(image,123,814,1809,419,0,0,360,84);return canvas.toDataURL('image/png')}
+  finally{canvas.width=0;canvas.height=0}
 }
 
-async function imageBytes(canvas:HTMLCanvasElement){
-  const blob=await bounded(new Promise<Blob>((resolve,reject)=>{
-    canvas.toBlob(value=>value?resolve(value):reject(new Error('assessment_pdf_encode_failed')),'image/jpeg',0.94)
-  }),10000,'assessment_pdf_encode_timeout')
-  return new Uint8Array(await blob.arrayBuffer())
-}
-
-// Export a Blob separately so browser tests can inspect the actual PDF.
+// Native, selectable text. Compact layout attempts are measured before drawing.
 export async function buildAssessmentPdf(report:AssessmentReport):Promise<Blob> {
-  const [{jsPDF},logo]=await Promise.all([
-    bounded(import('jspdf'),15000,'assessment_pdf_library_timeout'),loadLogo()
-  ])
-  if(document.fonts?.ready) await bounded(document.fonts.ready,3000,'assessment_fonts_timeout').catch(()=>undefined)
-  const doc=new jsPDF({unit:'pt',format:'a4',compress:true})
+  const [{jsPDF},logo]=await Promise.all([bounded(import('jspdf'),15000,'assessment_pdf_library_timeout'),loadLogo()])
+  const doc=new jsPDF({unit:'pt',format:'a4',compress:true,putOnlyUsedFonts:true})
   doc.setProperties({title:'职业发展测评报告',author:'北京得聘社'})
-  const canvas=document.createElement('canvas')
-  canvas.width=W*2;canvas.height=H*2
-  try{
-    const ctx=canvas.getContext('2d')
-    if(!ctx)throw new Error('assessment_canvas_unavailable')
-    ctx.scale(2,2)
-    for(let i=0;i<=report.groups.length;i++){
-      // Yield between pages so the browser can paint download progress.
-      await delay(0)
-      let end=i===0?overview(ctx,report,logo):detail(ctx,report.groups[i-1],logo,0)
-      if(end>BOTTOM)end=i===0?overview(ctx,report,logo,true):detail(ctx,report.groups[i-1],logo,1)
-      if(end>BOTTOM&&i>0)end=detail(ctx,report.groups[i-1],logo,2)
-      if(end>BOTTOM)throw new Error('assessment_pdf_layout_overflow')
-      if(i)doc.addPage()
-      doc.addImage(await imageBytes(canvas),'JPEG',0,0,doc.internal.pageSize.width,doc.internal.pageSize.height)
-    }
-    return doc.output('blob')
-  } finally {
-    canvas.width=0;canvas.height=0
+  await installFonts(doc,[report.profile.name,report.profile.major,report.profile.grade,report.scale,...report.groups.flatMap(g=>[g.title,g.model,g.count,g.intro,g.summary,g.summaryTitle,g.overview,...g.highNames,...g.items.flatMap(d=>[d.code,d.name,d.meaning,d.reading])])])
+  const ctx=new Painter(doc)
+  for(let i=0;i<=report.groups.length;i++){
+    await delay(0)
+    const layout=(compact:number)=>{ctx.operations=[];return i===0?overview(ctx,report,logo,!!compact):detail(ctx,report.groups[i-1],logo,compact)}
+    let end=layout(0)
+    if(end>BOTTOM)end=layout(1)
+    if(end>BOTTOM&&i>0)end=layout(2)
+    if(end>BOTTOM)throw new Error('assessment_pdf_layout_overflow')
+    if(i)doc.addPage();ctx.flush()
   }
+  return doc.output('blob')
 }
 
 export async function downloadAssessmentPdf(report:AssessmentReport){
