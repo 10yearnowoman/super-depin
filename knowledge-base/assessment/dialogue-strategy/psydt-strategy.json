@@ -1,0 +1,83 @@
+{
+  "source_dataset": "PsyDTCorpus",
+  "derived_via": "CounselTraj psydt_derived.jsonl.gz",
+  "source_commit": "4780404aa716d64449c4db3ee719be7de8f67317",
+  "license": "Apache-2.0",
+  "topics_scanned": {
+    "职场职业": 116,
+    "成长规划": 290
+  },
+  "dialogues_scanned": 406,
+  "privacy_pattern_hits": 0,
+  "clinical_keyword_hits": 18,
+  "utterance_text_imported": false,
+  "excluded_corpora": [
+    "SmileChat",
+    "CPsyCounD",
+    "KokoroChat"
+  ],
+  "exclusion_reason": "抽查发言是心理咨询中的压力、后悔和适应讨论。即使去掉临床词，会话结构仍是治疗对话。得聘只保留对话行为计数和转移，不导入发言正文。",
+  "counselor_act_counts": {
+    "Affirm": 3837,
+    "Paraphrase": 3801,
+    "Suggest": 2724,
+    "OpenQuestion": 2235,
+    "ClosedQuestion": 1804,
+    "Backchannel": 1281,
+    "Inform": 1136,
+    "Reflection": 923,
+    "Greeting": 812,
+    "Other": 355,
+    "Thanking": 133
+  },
+  "top_transitions": [
+    {
+      "transition": "user:Hesitation -> Affirm",
+      "count": 841
+    },
+    {
+      "transition": "user:DetailedDescription -> Affirm",
+      "count": 670
+    },
+    {
+      "transition": "user:DetailedDescription -> Paraphrase",
+      "count": 632
+    },
+    {
+      "transition": "user:SelfDisclosure -> Paraphrase",
+      "count": 603
+    },
+    {
+      "transition": "user:Hesitation -> Paraphrase",
+      "count": 555
+    },
+    {
+      "transition": "user:PositiveEmotion -> Affirm",
+      "count": 503
+    },
+    {
+      "transition": "user:SelfDisclosure -> Affirm",
+      "count": 488
+    },
+    {
+      "transition": "user:DetailedDescription -> OpenQuestion",
+      "count": 469
+    },
+    {
+      "transition": "user:Hesitation -> Suggest",
+      "count": 458
+    },
+    {
+      "transition": "user:PositiveEmotion -> Suggest",
+      "count": 454
+    },
+    {
+      "transition": "user:SimpleAnswer -> Paraphrase",
+      "count": 413
+    },
+    {
+      "transition": "user:Thanking -> Greeting",
+      "count": 406
+    }
+  ]
+}
