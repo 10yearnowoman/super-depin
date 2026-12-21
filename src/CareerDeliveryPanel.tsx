@@ -1,8 +1,11 @@
-import { useRef, useEffect, useState, type FormEvent } from 'react'
+import { useRef, useEffect, useMemo, useState, type FormEvent } from 'react'
 import * as Tabs from '@radix-ui/react-tabs'
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Download, FolderOpen, KeyRound, Search, Save, Sparkles, X } from 'lucide-react'
 import { exportFile, slidePages, type ExportKind } from './delivery-exports'
 import questionBank from '../assessment/student-source/questions.server.json'
+import { buildAssessmentReport, type AssessmentReport } from '../shared/assessment/report-model.mjs'
+import ReportView from './assessment-report/ReportView'
+import { downloadAssessmentPdf } from './assessment-report/export-pdf'
 
 export type AssessmentCareerContext = {
   basicSituation: string
@@ -160,32 +163,28 @@ const errors:Record<string,string> = {
   assessment_rate_limited:'查询较多，请稍后再试。',
 }
 
-function ScoreView({record}:{record:AssessmentRecord}) {
+function ScoreView({record,report,download,pdfBusy}:{record:AssessmentRecord;report:AssessmentReport|null;download:()=>Promise<void>;pdfBusy:boolean}) {
   return <>
-    <div className="score-grid">{Object.entries(record.result.scores).map(([key,values])=>
-      <section key={key} className={'score '+key}>
-        <h3>{sectionLabels[key].split(' · ')[0]}</h3>
-        {Object.entries(values).map(([id,score])=><div className="bar" key={id}>
-          <div>{dimensionLabels[key][id]}<b>{score}</b></div>
-          <meter value={score} min={0} max={100} aria-label={dimensionLabels[key][id]}/>
-        </div>)}
-      </section>)}</div>
+    <div className="ar-download-row"><button disabled={!report||pdfBusy} onClick={()=>void download()}><Download size={15}/>{pdfBusy?'正在生成 PDF…':'下载测评报告 PDF'}</button></div>
+    {report ? <ReportView report={report}/> : <p role="alert">这份测评暂时无法生成新版报告。</p>}
     <details><summary>原始答卷 · 104 题</summary>
       {questionBank.questions.map(q=><div className="answer" key={q.id}><span>{q.text}</span><b>{record.answers[q.id]}</b></div>)}
     </details>
   </>
 }
 
-function Downloads({draft,fail}:{draft:Draft;fail:(message:string)=>void}) {
+type CurrentReportDownload = { available:boolean; busy:boolean; download:()=>Promise<void> }
+function Downloads({draft,fail,currentReport}:{draft:Draft;fail:(message:string)=>void;currentReport?:CurrentReportDownload}) {
   const [busy,setBusy] = useState(false)
   async function download(kind:ExportKind) {
+    if(kind==='PDF' && currentReport){await currentReport.download();return}
     setBusy(true)
     try { await exportFile(draft,kind) }
     catch { fail('下载失败，请重试。') }
     finally { setBusy(false) }
   }
   return <div className="row">{(['PDF','PPTX','TXT'] as const).filter(kind=>kind!=='TXT' || draft.script).map(kind=>
-    <button key={kind} disabled={busy} onClick={()=>void download(kind)}><Download size={15}/>{kind}</button>)}</div>
+    <button key={kind} disabled={busy||(kind==='PDF'&&!!currentReport&&(!currentReport.available||currentReport.busy))} onClick={()=>void download(kind)}><Download size={15}/>{kind==='PDF'&&currentReport?(currentReport.busy?'正在生成 PDF…':'测评 PDF'):kind}</button>)}</div>
 }
 
 export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
@@ -206,6 +205,20 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
   const [answer,setAnswer] = useState('')
   const [slide,setSlide] = useState(0)
   const draft = file?.draft
+  const record = file?.record
+  const report = useMemo(()=>{
+    if(!record)return null
+    try{return buildAssessmentReport(record)}catch{return null}
+  },[record])
+  const [pdfBusy,setPdfBusy] = useState(false)
+  const pdfLock = useRef(false)
+  async function downloadReport(){
+    if(!report||pdfLock.current)return
+    pdfLock.current=true;setPdfBusy(true)
+    try{await downloadAssessmentPdf(report)}
+    catch{setError('测评报告下载失败，请重试。')}
+    finally{pdfLock.current=false;setPdfBusy(false)}
+  }
   const approved = !!draft?.approved && !dirty
   const pages = draft && panel === panels[3] ? slidePages(draft) : []
   useEffect(()=>{
@@ -341,7 +354,7 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
             {Object.entries(file.record.profile).map(([k,v])=><p key={k}>{labels[k as keyof Profile]}　{v||'—'}</p>)}
           </details>
         </Tabs.Content>
-        <Tabs.Content value={panels[1]}><ScoreView record={file.record}/></Tabs.Content>
+        <Tabs.Content value={panels[1]}><ScoreView record={file.record} report={report} download={downloadReport} pdfBusy={pdfBusy}/></Tabs.Content>
         <Tabs.Content value={panels[2]}>
           <article>{draft.sections.map((s,i)=><label className="chapter" key={s.id}>{s.title}
             <textarea value={s.body} rows={Math.max(3,Math.min(16,Math.ceil(s.body.length/45)+1))} onChange={e=>edit({sections:draft.sections.map((item,j)=>i===j?{...item,body:e.target.value}:item)},true)}/>
@@ -417,7 +430,7 @@ export default function CareerDeliveryPanel({setEditing,onExpire,active}:{
     <section className="card review spread">
       <div className="row">
         {draft.script && <button onClick={()=>navigator.clipboard.writeText(draft.script).then(()=>setNotice('逐字稿已复制')).catch(()=>setError('复制失败，请下载 TXT'))}>复制逐字稿</button>}
-        <Downloads draft={draft} fail={setError}/>
+        <Downloads draft={draft} fail={setError} currentReport={{available:!!report,busy:pdfBusy,download:downloadReport}}/>
       </div>
       {approved ? <span className="success"><Check size={18}/>已归档</span> :
         <button disabled={!!busy} onClick={()=>void run('approve')}>归档此版本</button>}
